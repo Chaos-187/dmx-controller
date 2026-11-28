@@ -142,6 +142,76 @@ Actions.clearMovementOverride = function (fixtureIds) {
   return post('/api/touch/movement-override', { fixtureIds, active: false });
 };
 
+function _goboColorPayload() {
+  if (!S.goboApplyColor || S.selectedColor == null) return undefined;
+  const c = COLORS[S.selectedColor];
+  if (!c) return undefined;
+  const scale = S.colorIntensity / 255;
+  return {
+    red: Math.round(c.r * scale),
+    green: Math.round(c.g * scale),
+    blue: Math.round(c.b * scale),
+    white: (c.r === 255 && c.g === 255 && c.b === 255) ? Math.round(255 * scale) : 0,
+  };
+}
+
+/** Slot color from Config → Gobo Sets beats Touch Colors fallback. */
+function _goboSlotColor(entry, slotIndex) {
+  const slot = entry?.slots?.[slotIndex];
+  if (!slot) return undefined;
+  if (slot.color && (slot.color.red || slot.color.green || slot.color.blue || slot.color.white)) {
+    return { ...slot.color };
+  }
+  if (slot.color_hex) {
+    let h = String(slot.color_hex).trim();
+    if (h.length === 6 && h[0] !== '#') h = '#' + h;
+    const m = /^#([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})$/.exec(h);
+    if (m) {
+      const red = parseInt(m[1], 16);
+      const green = parseInt(m[2], 16);
+      const blue = parseInt(m[3], 16);
+      return { red, green, blue, white: red === 255 && green === 255 && blue === 255 ? 255 : 0 };
+    }
+  }
+  return undefined;
+}
+
+function _resolveGoboApplyColor(entry, slotIndex) {
+  return _goboSlotColor(entry, slotIndex) || _goboColorPayload();
+}
+
+Actions.applyGobo = function (goboSetId, slotIndex) {
+  const body = {
+    gobo_set_id: goboSetId,
+    slot_index: slotIndex,
+    group_id: S.selectedGroup || undefined,
+  };
+  const color = _goboColorPayload();
+  if (color) body.color = color;
+  return post('/api/touch/gobo', body);
+};
+
+Actions.applyGoboCatalogEntry = function (entry, slotIndex) {
+  if (!entry) return;
+  const base = {
+    slot_index: slotIndex,
+    group_id: S.selectedGroup || undefined,
+  };
+  const color = _resolveGoboApplyColor(entry, slotIndex);
+  if (color) base.color = color;
+  if (entry.gobo_set_id != null) {
+    return post('/api/touch/gobo', { ...base, gobo_set_id: entry.gobo_set_id });
+  }
+  if (entry.fixture_type_id != null) {
+    return post('/api/touch/gobo', { ...base, fixture_type_id: entry.fixture_type_id });
+  }
+};
+
+Actions.clearGobo = function () {
+  S.activeGoboLabel = null;
+  return post('/api/touch/gobo-clear', {});
+};
+
 /** Mirror ball motor: cw | ccw | stop (hold buttons send stop on release). */
 Actions.mirrorMotor = function (direction, fixtureIds) {
   const ids = fixtureIds && fixtureIds.length
@@ -205,6 +275,21 @@ Actions.executeTouchAction = function (action, on) {
         Actions.setMasterDimmer(data.value);
         UI.syncMasterDim();
       }
+      break;
+    case 'gobo':
+      if (on && data.slot_index != null) {
+        if (data.gobo_set_id != null) Actions.applyGobo(+data.gobo_set_id, +data.slot_index);
+        else if (data.fixture_type_id != null) {
+          post('/api/touch/gobo', {
+            fixture_type_id: +data.fixture_type_id,
+            slot_index: +data.slot_index,
+            group_id: S.selectedGroup || undefined,
+          });
+        }
+      }
+      break;
+    case 'gobo_clear':
+      if (on) Actions.clearGobo();
       break;
     case 'scene':
       // Handled by the scene toggle logic in the grid renderer

@@ -1416,6 +1416,58 @@ app.get('/api/gobo-wheel-maps', (req, res) => {
   res.json(db.getAllGoboWheelMaps());
 });
 
+const { buildGoboCatalog, resolveGoboDmxFromPayload, fixtureMatchesGoboTarget, colorHexToRgb } = require('./lib/gobo-control');
+
+app.get('/api/gobo-catalog', (req, res) => {
+  try {
+    res.json(buildGoboCatalog(db));
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get('/api/gobo-sets', (req, res) => {
+  try {
+    const sets = db.getGoboSets();
+    const slotMaps = db.getAllGoboSetSlotMaps();
+    res.json(sets.map((s) => ({ ...s, slots: slotMaps[s.id] || [] })));
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get('/api/gobo-sets/:id', (req, res) => {
+  const set = db.getGoboSet(+req.params.id);
+  if (!set) return res.status(404).json({ error: 'Not found' });
+  res.json(set);
+});
+
+app.post('/api/gobo-sets', (req, res) => {
+  const result = db.createGoboSet(req.body || {});
+  if (result?.error) return res.status(400).json(result);
+  invalidateFixtureChannelMapCache();
+  res.status(201).json(result);
+});
+
+app.put('/api/gobo-sets/:id', (req, res) => {
+  const id = +req.params.id;
+  if (req.body?.slots) {
+    const slotsResult = db.setGoboSetSlots(id, req.body.slots);
+    if (slotsResult?.error) return res.status(400).json(slotsResult);
+  }
+  const result = db.updateGoboSet(id, req.body || {});
+  if (!result) return res.status(404).json({ error: 'Not found' });
+  invalidateFixtureChannelMapCache();
+  res.json(result);
+});
+
+app.delete('/api/gobo-sets/:id', (req, res) => {
+  const result = db.deleteGoboSet(+req.params.id);
+  if (result?.error) return res.status(400).json(result);
+  invalidateFixtureChannelMapCache();
+  res.json(result);
+});
+
 // ─── Fixture API ────────────────────────────────────────────────────────────
 
 app.get('/api/fixtures/next-address', (req, res) => {
@@ -2757,6 +2809,9 @@ const touchOverrides = {
   atmosphereOverrideFixtures: new Set(), // fixture IDs with atmosphere/fire overridden (manual only)
   /** MIDI / OS2L live color — applied as overlay each sequence tick (movement continues). */
   activeColorOverride: null,
+  /** Live gobo selection — overrides gobo channel during sequences. */
+  activeGoboOverride: null,
+  goboOverrideFixtures: new Set(),
   /** True while Full On is held — blocks effect ticks from overwriting DMX. */
   fullOnHold: false,
   /** Stream Deck Colors page: true = push on/release off, false = tap toggle. */
@@ -2880,6 +2935,8 @@ function clearFixtureOverrideTracking(fixtureId) {
   touchOverrides.smokeOverrideFixtures.delete(fixtureId);
   touchOverrides.atmosphereOverrideFixtures.delete(fid);
   touchOverrides.atmosphereOverrideFixtures.delete(fixtureId);
+  touchOverrides.goboOverrideFixtures.delete(fid);
+  touchOverrides.goboOverrideFixtures.delete(fixtureId);
 }
 
 /** Drop full-on hold so sequence playback is not blocked. */
@@ -3014,6 +3071,8 @@ app.get('/api/touch/state', (req, res) => {
     masterDimmer: touchOverrides.masterDimmer,
     effectSpeed: touchOverrides.effectSpeed,
     companionColorPushMode: touchOverrides.companionColorPushMode,
+    activeGoboOverride: touchOverrides.activeGoboOverride,
+    goboOverrideFixtures: [...touchOverrides.goboOverrideFixtures],
     groupDimmers: { ...touchOverrides.groupDimmers },
     seqNoMirrorSpin: _cachedMixerConfig.seqNoMirrorSpin,
   });
@@ -3099,6 +3158,56 @@ app.post('/api/touch/color-override', (req, res) => {
   }
   console.log(`[TOUCH] Color override ${active ? 'ON' : 'OFF'} for ${fixtureIds.length} fixtures (total active: ${touchOverrides.colorOverrideFixtures.size})`);
   res.json({ ok: true });
+});
+
+app.post('/api/touch/gobo-clear', (req, res) => {
+  try {
+    midiController.triggerAction('gobo_clear', {}, { mode: 'on', key: 'touch-gobo-clear' });
+  } catch (e) {
+    touchOverrides.activeGoboOverride = null;
+    touchOverrides.goboOverrideFixtures.clear();
+    broadcast({ type: 'goboOverride', active: false });
+  }
+  res.json({ ok: true });
+});
+
+app.post('/api/touch/gobo', (req, res) => {
+  const { gobo_set_id, fixture_type_id, group_id, fixture_ids, slot_index, dmx_start, dmx_value, slot_label, clear, color } = req.body || {};
+  if (clear) {
+    touchOverrides.activeGoboOverride = null;
+    touchOverrides.goboOverrideFixtures.clear();
+    broadcast({ type: 'goboOverride', active: false });
+    return res.json({ ok: true, cleared: true });
+  }
+  const target = {
+    gobo_set_id: gobo_set_id != null ? +gobo_set_id : undefined,
+    fixture_type_id: fixture_type_id != null ? +fixture_type_id : undefined,
+    group_id: group_id != null ? +group_id : undefined,
+    fixture_ids: Array.isArray(fixture_ids) ? fixture_ids.map(normalizeFixtureId) : undefined,
+  };
+  const payload = { slot_index, dmx_start, dmx_value, slot_label };
+  const sampleFix = getFixtureChannelMapCached().find((f) => fixtureMatchesGoboTarget(f, target));
+  if (!sampleFix) return res.status(400).json({ error: 'No matching fixtures with a gobo channel' });
+  const resolvedDmx = resolveGoboDmxFromPayload(sampleFix, payload);
+  if (resolvedDmx == null) return res.status(400).json({ error: 'Could not resolve gobo DMX (set slot or dmx value)' });
+
+  let resolvedColor = color && typeof color === 'object' ? color : null;
+  if (!resolvedColor && slot_index != null && sampleFix.gobo_wheel_map?.[slot_index]?.color_hex) {
+    resolvedColor = colorHexToRgb(sampleFix.gobo_wheel_map[slot_index].color_hex);
+  }
+
+  try {
+    midiController.triggerAction('gobo', {
+      ...target,
+      dmx_value: resolvedDmx,
+      slot_index,
+      slot_label: slot_label || (sampleFix.gobo_wheel_map?.[slot_index]?.label),
+      color: resolvedColor || undefined,
+    }, { mode: 'on', key: `touch-gobo-${gobo_set_id || fixture_type_id || 'all'}-${resolvedDmx}` });
+  } catch (e) {
+    return res.status(500).json({ error: e.message });
+  }
+  res.json({ ok: true, dmx_value: resolvedDmx, gobo_set_id: sampleFix.resolved_gobo_set_id, fixture_type_id: sampleFix.fixture_type_id });
 });
 
 app.post('/api/touch/movement-override', (req, res) => {
@@ -6058,6 +6167,7 @@ function processSequenceAtTime(deckNum, timeMs, opts = {}) {
     // Check if this fixture has touch color/movement overrides active
     const hasColorOverride = touchOverrides.colorOverrideFixtures.has(fixtureId);
     const hasMovementOverride = touchOverrides.movementOverrideFixtures.has(fixtureId);
+    const hasGoboOverride = touchOverrides.goboOverrideFixtures.has(fixtureId);
     const hasSmokeOverride = touchOverrides.smokeOverrideFixtures.has(fixtureId);
 
     // Find the fixture in pre-fetched channel map (cached per tick)
@@ -6074,6 +6184,7 @@ function processSequenceAtTime(deckNum, timeMs, opts = {}) {
       // Skip channels that are overridden by touch UI
       if (hasColorOverride && COLOR_CHANNELS.has(ch.type)) continue;
       if (hasMovementOverride && PAN_TILT.has(ch.type)) continue;
+      if (hasGoboOverride && ch.type === 'gobo') continue;
       if (hasSmokeOverride && ch.type === 'smoke') continue;
       // Atmosphere (fire/flame) is manual-only — never driven by sequences
       if (ch.type === 'atmosphere') continue;
@@ -6374,6 +6485,7 @@ function processSequenceAtTime(deckNum, timeMs, opts = {}) {
   );
   ensureShutterOpenInUpdates(channelUpdates, allFixtures, { activeStrobeFixtureIds, applyInvertFn: applyInvert });
   applyActiveColorOverrideToUpdates(channelUpdates, fixturesWithFx);
+  applyActiveGoboOverrideToUpdates(channelUpdates);
   for (const [u, chMap] of Object.entries(channelUpdates)) {
     const channels = Object.entries(chMap).map(([ch, val]) => ({ ch: +ch, val }));
     if (channels.length > 0) {
@@ -6394,6 +6506,63 @@ function processSequenceAtTime(deckNum, timeMs, opts = {}) {
  * Deterministic pseudo-random for sparkle / fire effects.
  * (effects-engine import moved to top of file)
  */
+
+/** Apply touch color (dimmer/RGB/wheel/shutter) onto one fixture in a channel update map. */
+function applyTouchColorToFixture(channelUpdates, fix, { red = 0, green = 0, blue = 0, white = 0 }) {
+  if (isFixtureDisabled(fix.id)) return;
+  const u = fix.universe;
+  if (!channelUpdates[u]) channelUpdates[u] = {};
+  const fixHasDimmer = fix.channels.some((c) => c.type === 'dimmer');
+  for (const ch of fix.channels) {
+    const colorMap = { red, green, blue, white };
+    if (colorMap[ch.type] !== undefined) {
+      let val = colorMap[ch.type];
+      if (!fixHasDimmer) val = applyMasterDimmer(val, ch.type);
+      val = mapValueToRange(Math.max(0, Math.min(255, Math.round(val))), ch, ch.type);
+      channelUpdates[u][ch.dmx_address] = applyInvert(val, ch);
+    } else if (ch.type === 'color_wheel' && fix.color_wheel_map?.length) {
+      let best = null;
+      let bestDist = Infinity;
+      for (const entry of fix.color_wheel_map) {
+        const hex = entry.color_hex || '#FFFFFF';
+        const cr = parseInt(hex.slice(1, 3), 16);
+        const cg = parseInt(hex.slice(3, 5), 16);
+        const cb = parseInt(hex.slice(5, 7), 16);
+        const dist = (cr - red) ** 2 + (cg - green) ** 2 + (cb - blue) ** 2;
+        if (dist < bestDist) { bestDist = dist; best = entry; }
+      }
+      channelUpdates[u][ch.dmx_address] = applyInvert(best ? best.dmx_start : 0, ch);
+    } else if (ch.type === 'dimmer') {
+      let val = applyGroupDimmerToDimmerValue(applyMasterDimmer(255, ch.type), fix);
+      val = mapValueToRange(Math.max(0, Math.min(255, Math.round(val))), ch, ch.type);
+      channelUpdates[u][ch.dmx_address] = applyInvert(val, ch);
+    } else if (hasShutterStrobeChannel(ch)) {
+      channelUpdates[u][ch.dmx_address] = applyInvert(getShutterOpenDmxValue(ch), ch);
+    }
+  }
+}
+
+/** Apply latched gobo override onto sequence output (per-fixture gobo channel). */
+function applyActiveGoboOverrideToUpdates(channelUpdates) {
+  const ov = touchOverrides.activeGoboOverride;
+  if (!ov || ov.dmx_value == null) return;
+  const fixtures = getFixtureChannelMapCached();
+  const bundledColor = ov.color && (ov.color.red || ov.color.green || ov.color.blue || ov.color.white)
+    ? ov.color
+    : null;
+  for (const fix of fixtures) {
+    if (!touchOverrides.goboOverrideFixtures.has(fix.id)) continue;
+    if (isFixtureDisabled(fix.id)) continue;
+    const goboCh = fix.channels.find((c) => c.type === 'gobo');
+    if (goboCh) {
+      const u = fix.universe;
+      if (!channelUpdates[u]) channelUpdates[u] = {};
+      let val = mapValueToRange(Math.max(0, Math.min(255, Math.round(ov.dmx_value))), goboCh, 'gobo');
+      channelUpdates[u][goboCh.dmx_address] = applyInvert(val, goboCh);
+    }
+    if (bundledColor) applyTouchColorToFixture(channelUpdates, fix, bundledColor);
+  }
+}
 
 /** Overlay MIDI/OS2L color on non-multicell output, or multicell gaps (no active FX cue). */
 function applyActiveColorOverrideToUpdates(channelUpdates, fixturesWithFx) {

@@ -174,6 +174,7 @@
   <span class="s-label">Master</span>
   <input type="range" id="masterDim" min="0" max="255" value="255">
   <span class="s-val" id="masterDimVal">255</span>
+  <button class="lights-btn" id="btnGobos" style="display:none">&#128311; Gobos</button>
   <button class="lights-btn" id="btnMovers" style="display:none">&#127919; Movers</button>
   <button class="lights-btn" id="btnMirror" style="display:none">&#127922; Spin</button>
   <button class="lights-btn" id="btnLights">&#128161; Lights</button>
@@ -197,6 +198,28 @@
         <div class="slider-row"><span class="s-label">Tilt</span><input type="range" id="manualTilt" min="0" max="255" value="128"><span class="s-val" id="tiltVal">128</span></div>
         <div class="slider-row"><span class="s-label">Speed</span><input type="range" id="manualSpeed" min="0" max="255" value="128"><span class="s-val" id="speedVal">128</span></div>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════ Gobos ══════ -->
+<div class="modal" id="gobosModal">
+  <div class="modal-sheet">
+    <div class="modal-head">
+      <h2>&#128311; Gobos</h2>
+      <div class="modal-head-actions">
+        <button class="mini-btn" id="btnClearGobo">Clear Override</button>
+        <button class="modal-close" id="btnCloseGobos">&#10005;</button>
+      </div>
+    </div>
+    <div class="modal-body touch-scroll" id="gobosCard">
+      <p class="fav-hint">Slot colors are set in Config → Gobo Sets (per slot). If a slot has no color, optional Colors-tab fallback applies when enabled below.</p>
+      <label class="gobo-color-opt" style="display:flex;align-items:center;gap:8px;margin:8px 0 10px;font-size:13px;cursor:pointer">
+        <input type="checkbox" id="goboApplyColorCheck" checked style="accent-color:var(--accent)">
+        <span>Apply color from Colors tab <span id="goboColorHint" style="color:var(--text-dim)">(pick a color first)</span></span>
+      </label>
+      <div class="chip-row" id="goboTypeChips"></div>
+      <div class="gobo-grid" id="goboSlotGrid"></div>
     </div>
   </div>
 </div>

@@ -709,6 +709,7 @@ function loadActiveTabData() {
     database:        () => loadDatabaseConfig(),
     'app-settings':   () => loadAppSettings(),
     'fixture-library': () => loadTypes(),
+    'gobo-sets':       () => loadGoboSetsConfig(),
     about:           () => loadAboutInfo(),
     midi:            () => { loadMidiStatus(); loadMidiMappings(); },
     companion:       () => loadCompanionExportDefaults(),
@@ -5767,11 +5768,18 @@ function renderGoboEditor() {
   goboSlots.forEach((s, i) => {
     const row = document.createElement('div');
     row.className = 'gobo-row';
+    const thumb = s.image_url
+      ? `<img src="${esc(s.image_url)}" alt="" style="width:36px;height:36px;object-fit:cover;border-radius:4px;border:1px solid var(--input-border)">`
+      : '<span style="width:36px;height:36px;display:inline-flex;align-items:center;justify-content:center;font-size:10px;color:var(--text-dim);border:1px dashed var(--input-border);border-radius:4px">IMG</span>';
     row.innerHTML = `
       <span style="font-size:11px;color:var(--text-dim);width:16px;padding-top:2px">${i+1}</span>
+      ${thumb}
       <input type="number" value="${s.dmx_start}" min="0" max="255" title="DMX start value" data-idx="${i}" data-field="dmx_start">
       <input type="number" value="${s.dmx_end}" min="0" max="255" title="DMX end value" data-idx="${i}" data-field="dmx_end">
       <input type="text" value="${esc(s.label || '')}" data-idx="${i}" data-field="label" placeholder="Gobo name (e.g. Open, Circle, Star)">
+      <input type="text" value="${esc(s.image_url || '')}" data-idx="${i}" data-field="image_url" placeholder="Image URL" style="flex:1;min-width:90px">
+      <button type="button" class="btn btn-secondary btn-xs gobo-pick-img" data-idx="${i}" title="Upload image">…</button>
+      <input type="file" accept="image/*" class="gobo-file-input" data-idx="${i}" style="display:none">
       <button type="button" class="gobo-remove" data-idx="${i}">&times;</button>`;
     container.appendChild(row);
   });
@@ -5781,6 +5789,26 @@ function renderGoboEditor() {
       if (field === 'dmx_start') goboSlots[idx].dmx_start = Math.max(0, Math.min(255, +el.value));
       else if (field === 'dmx_end') goboSlots[idx].dmx_end = Math.max(0, Math.min(255, +el.value));
       else if (field === 'label') goboSlots[idx].label = el.value;
+      else if (field === 'image_url') goboSlots[idx].image_url = el.value;
+    });
+  });
+  container.querySelectorAll('.gobo-pick-img').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const file = container.querySelector('.gobo-file-input[data-idx="' + btn.dataset.idx + '"]');
+      if (file) file.click();
+    });
+  });
+  container.querySelectorAll('.gobo-file-input').forEach(file => {
+    file.addEventListener('change', () => {
+      const f = file.files?.[0];
+      if (!f) return;
+      const idx = +file.dataset.idx;
+      const reader = new FileReader();
+      reader.onload = () => {
+        goboSlots[idx].image_url = String(reader.result || '');
+        renderGoboEditor();
+      };
+      reader.readAsDataURL(f);
     });
   });
   container.querySelectorAll('.gobo-remove').forEach(btn => { btn.addEventListener('click', () => { goboSlots.splice(+btn.dataset.idx, 1); renderGoboEditor(); }); });
@@ -5790,6 +5818,184 @@ if (document.getElementById('btnAddGoboSlot')) document.getElementById('btnAddGo
   const lastEnd = goboSlots.length > 0 ? goboSlots[goboSlots.length - 1].dmx_end + 1 : 0;
   goboSlots.push({ dmx_start: Math.min(lastEnd, 255), dmx_end: Math.min(lastEnd + 9, 255), label: '' });
   renderGoboEditor();
+});
+
+// ─── Gobo Sets (Config → Gobo Sets) ─────────────────────────────
+let _goboSetEditSlots = [];
+let _goboSetEditId = null;
+let _cfgGoboSetsList = [];
+
+function renderGoboSetEditor() {
+  const container = document.getElementById('goboSetEditorRows');
+  if (!container) return;
+  container.innerHTML = '';
+  _goboSetEditSlots.forEach((s, i) => {
+    const row = document.createElement('div');
+    row.className = 'gobo-row';
+    const thumb = s.image_url
+      ? `<img src="${esc(s.image_url)}" alt="" style="width:36px;height:36px;object-fit:cover;border-radius:4px;border:1px solid var(--input-border)">`
+      : '<span style="width:36px;height:36px;display:inline-flex;align-items:center;justify-content:center;font-size:10px;color:var(--text-dim);border:1px dashed var(--input-border);border-radius:4px">IMG</span>';
+    row.innerHTML = `
+      <span style="font-size:11px;color:var(--text-dim);width:16px;padding-top:2px">${i + 1}</span>
+      <input type="number" min="0" max="255" value="${s.dmx_start ?? 0}" data-idx="${i}" data-field="dmx_start" title="DMX start">
+      <span style="color:var(--text-dim)">–</span>
+      <input type="number" min="0" max="255" value="${s.dmx_end ?? s.dmx_start ?? 0}" data-idx="${i}" data-field="dmx_end" title="DMX end">
+      <input type="text" value="${esc(s.label || '')}" data-idx="${i}" data-field="label" placeholder="Label">
+      ${thumb}
+      <input type="text" value="${esc(s.image_url || '')}" data-idx="${i}" data-field="image_url" placeholder="Image URL" style="min-width:100px">
+      <button type="button" class="btn btn-secondary btn-xs cfg-gobo-pick-img" data-idx="${i}" title="Upload image">…</button>
+      <input type="file" accept="image/*" class="cfg-gobo-file-input" data-idx="${i}" style="display:none">
+      <input type="color" value="${/^#[0-9A-Fa-f]{6}$/.test(s.color_hex || '') ? s.color_hex : '#ffffff'}" data-idx="${i}" data-field="color_hex" title="Linked color for this gobo (Touch / sequences)" style="width:40px;height:30px;padding:0;border:1px solid var(--input-border);border-radius:4px;flex-shrink:0">
+      <button type="button" class="btn btn-secondary btn-xs cfg-gobo-clear-color" data-idx="${i}" title="Clear slot color">&#10005;&#127912;</button>
+      <button type="button" class="gobo-remove" data-idx="${i}">&times;</button>`;
+    container.appendChild(row);
+  });
+  container.querySelectorAll('input[data-field]').forEach(el => {
+    el.addEventListener('input', () => {
+      const idx = +el.dataset.idx;
+      const field = el.dataset.field;
+      if (field === 'dmx_start') _goboSetEditSlots[idx].dmx_start = Math.max(0, Math.min(255, +el.value));
+      else if (field === 'dmx_end') _goboSetEditSlots[idx].dmx_end = Math.max(0, Math.min(255, +el.value));
+      else if (field === 'label') _goboSetEditSlots[idx].label = el.value;
+      else if (field === 'image_url') _goboSetEditSlots[idx].image_url = el.value;
+      else if (field === 'color_hex') _goboSetEditSlots[idx].color_hex = el.value;
+    });
+  });
+  container.querySelectorAll('input[type="color"][data-field="color_hex"]').forEach(el => {
+    el.addEventListener('input', () => {
+      _goboSetEditSlots[+el.dataset.idx].color_hex = el.value;
+    });
+  });
+  container.querySelectorAll('.cfg-gobo-clear-color').forEach(btn => {
+    btn.addEventListener('click', () => {
+      _goboSetEditSlots[+btn.dataset.idx].color_hex = '';
+      renderGoboSetEditor();
+    });
+  });
+  container.querySelectorAll('.cfg-gobo-pick-img').forEach(btn => {
+    btn.addEventListener('click', () => {
+      container.querySelector('.cfg-gobo-file-input[data-idx="' + btn.dataset.idx + '"]')?.click();
+    });
+  });
+  container.querySelectorAll('.cfg-gobo-file-input').forEach(file => {
+    file.addEventListener('change', () => {
+      const f = file.files && file.files[0];
+      if (!f) return;
+      const idx = +file.dataset.idx;
+      const reader = new FileReader();
+      reader.onload = () => {
+        _goboSetEditSlots[idx].image_url = String(reader.result || '');
+        renderGoboSetEditor();
+      };
+      reader.readAsDataURL(f);
+    });
+  });
+  container.querySelectorAll('.gobo-remove').forEach(btn => {
+    btn.addEventListener('click', () => { _goboSetEditSlots.splice(+btn.dataset.idx, 1); renderGoboSetEditor(); });
+  });
+}
+
+async function loadGoboSetIntoEditor(id) {
+  _goboSetEditId = id;
+  const set = await fetch('/api/gobo-sets/' + id).then(r => r.json());
+  document.getElementById('goboSetName').value = set.name || '';
+  _goboSetEditSlots = (set.slots || []).map(s => ({
+    dmx_start: s.dmx_start, dmx_end: s.dmx_end, label: s.label || '', image_url: s.image_url || '', color_hex: s.color_hex || '',
+  }));
+  renderGoboSetEditor();
+}
+
+async function loadGoboSetsConfig() {
+  const errEl = document.getElementById('goboSetError');
+  _cfgGoboSetsList = [];
+  try {
+    const res = await fetch('/api/gobo-sets');
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !Array.isArray(data)) {
+      _cfgGoboSetsList = [];
+      if (errEl) errEl.textContent = data?.error || `Failed to load gobo sets (${res.status})`;
+      return;
+    }
+    _cfgGoboSetsList = data;
+  } catch {
+    _cfgGoboSetsList = [];
+    if (errEl) errEl.textContent = 'Failed to load gobo sets (is the hub running?)';
+    return;
+  }
+  const picker = document.getElementById('goboSetPicker');
+  if (!picker) return;
+  picker.innerHTML = _cfgGoboSetsList.map(s => '<option value="' + s.id + '">' + esc(s.name) + '</option>').join('');
+  if (_cfgGoboSetsList.length) {
+    await loadGoboSetIntoEditor(_cfgGoboSetsList[0].id);
+    picker.value = String(_cfgGoboSetsList[0].id);
+  } else {
+    _goboSetEditId = null;
+    _goboSetEditSlots = [];
+    document.getElementById('goboSetName').value = '';
+    renderGoboSetEditor();
+  }
+  const err = document.getElementById('goboSetError');
+  if (err) err.textContent = '';
+}
+
+document.getElementById('goboSetPicker')?.addEventListener('change', (e) => loadGoboSetIntoEditor(+e.target.value));
+document.getElementById('btnGoboSetAddSlot')?.addEventListener('click', () => {
+  const lastEnd = _goboSetEditSlots.length ? (_goboSetEditSlots[_goboSetEditSlots.length - 1].dmx_end + 1) : 0;
+  _goboSetEditSlots.push({ dmx_start: Math.min(lastEnd, 255), dmx_end: Math.min(lastEnd + 9, 255), label: '', image_url: '', color_hex: '' });
+  renderGoboSetEditor();
+});
+document.getElementById('btnNewGoboSet')?.addEventListener('click', async () => {
+  const name = prompt('Gobo set name:');
+  if (!name || !name.trim()) return;
+  const res = await fetch('/api/gobo-sets', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: name.trim(), slots: [] }),
+  });
+  const data = await res.json();
+  if (data.error) return alert(data.error);
+  await loadGoboSetsConfig();
+  document.getElementById('goboSetPicker').value = String(data.id);
+  await loadGoboSetIntoEditor(data.id);
+});
+document.getElementById('btnDeleteGoboSet')?.addEventListener('click', async () => {
+  if (!_goboSetEditId) return;
+  if (!confirm('Delete this gobo set? Remove assignments from fixtures, groups, and types first.')) return;
+  const res = await fetch('/api/gobo-sets/' + _goboSetEditId, { method: 'DELETE' });
+  const data = await res.json();
+  if (data.error) return showError('goboSetError', data.error);
+  await loadGoboSetsConfig();
+});
+document.getElementById('btnSaveGoboSet')?.addEventListener('click', async () => {
+  const name = document.getElementById('goboSetName').value.trim();
+  if (!name) return showError('goboSetError', 'Name is required');
+  const slots = _goboSetEditSlots.map((s, i) => ({
+    dmx_start: s.dmx_start, dmx_end: s.dmx_end, label: s.label, image_url: s.image_url || '', color_hex: s.color_hex || '', sort_order: i,
+  }));
+  let id = _goboSetEditId;
+  if (!id) {
+    const created = await fetch('/api/gobo-sets', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, slots }),
+    }).then(r => r.json());
+    if (created.error) return showError('goboSetError', created.error);
+    id = created.id;
+    _goboSetEditId = id;
+  } else {
+    const res = await fetch('/api/gobo-sets/' + id, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, slots }),
+    });
+    const data = await res.json();
+    if (data.error) return showError('goboSetError', data.error);
+  }
+  await loadGoboSetsConfig();
+  const picker = document.getElementById('goboSetPicker');
+  if (picker) {
+    picker.value = String(id);
+    await loadGoboSetIntoEditor(id);
+  }
+  const err = document.getElementById('goboSetError');
+  if (err) { err.textContent = 'Saved.'; err.style.color = 'var(--green)'; setTimeout(() => { err.textContent = ''; err.style.color = ''; }, 2000); }
 });
 
 function updateTabVisibility() {

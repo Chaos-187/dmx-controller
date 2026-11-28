@@ -28,6 +28,8 @@ export type ActionsSchema = {	dmx_output: { options: { mode: string } }
 	sequence_output_next: { options: Record<string, never> }
 	sequence_output_auto: { options: Record<string, never> }
 	refresh_lists: { options: Record<string, never> }
+	set_gobo: { options: { fixture_type_id: number; slot_index: number; group_id: string } }
+	clear_gobo: { options: Record<string, never> }
 }
 
 function logAction(self: ModuleInstance, action: string, detail?: Record<string, unknown>): void {
@@ -238,6 +240,67 @@ export function UpdateActions(self: ModuleInstance): void {
 				else await client!.setMirrorSpinBlocked(mode === 'on')
 				RefreshVariables(self)
 				self.checkFeedbacks('mirror_spin_blocked')
+			},
+		},
+
+		set_gobo: {
+			name: 'Set Gobo (override)',
+			options: [
+				{
+					id: 'gobo_set_id',
+					type: 'number',
+					label: 'Gobo set ID',
+					default: 0,
+					min: 0,
+					max: 99999,
+				},
+				{
+					id: 'fixture_type_id',
+					type: 'number',
+					label: 'Fixture type ID (legacy fallback)',
+					default: 0,
+					min: 0,
+					max: 99999,
+				},
+				{
+					id: 'slot_index',
+					type: 'number',
+					label: 'Gobo slot index (0-based)',
+					default: 0,
+					min: 0,
+					max: 64,
+				},
+				{
+					id: 'group_id',
+					type: 'dropdown',
+					label: 'Group (optional)',
+					default: '',
+					choices: [{ id: '', label: 'All matching fixtures' }, ...((client?.groups || []).map((g) => ({ id: String(g.id), label: g.name })))],
+				},
+			],
+			callback: async (event) => {
+				const gobo_set_id = Number(optionValue(event.options.gobo_set_id)) || 0
+				const fixture_type_id = Number(optionValue(event.options.fixture_type_id)) || 0
+				const slot_index = Number(optionValue(event.options.slot_index)) || 0
+				const group_id = optionValue(event.options.group_id)
+				logAction(self, 'set_gobo', { gobo_set_id, fixture_type_id, slot_index, group_id })
+				if (!requireClient(self, client, 'set_gobo')) return
+				const data: Record<string, unknown> = { slot_index }
+				if (gobo_set_id > 0) data.gobo_set_id = gobo_set_id
+				else if (fixture_type_id > 0) data.fixture_type_id = fixture_type_id
+				if (group_id !== '' && group_id != null) data.group_id = Number(group_id)
+				const keyId = gobo_set_id || fixture_type_id || 'all'
+				await client!.trigger('gobo', data, 'on', `gobo-${keyId}-${slot_index}`)
+			},
+		},
+
+		clear_gobo: {
+			name: 'Clear Gobo Override',
+			options: [],
+			callback: async () => {
+				logAction(self, 'clear_gobo', {})
+				if (!requireClient(self, client, 'clear_gobo')) return
+				await client!.trigger('gobo_clear', {}, 'on')
 			},
 		},
 

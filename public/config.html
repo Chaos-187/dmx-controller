@@ -81,6 +81,9 @@
     <button class="config-sidebar-btn" data-cfgtab="fixture-library">
       <span class="sidebar-icon">&#128161;</span> Fixture Library
     </button>
+    <button class="config-sidebar-btn" data-cfgtab="gobo-sets">
+      <span class="sidebar-icon">&#9670;</span> Gobo Sets
+    </button>
 
     <span class="sidebar-group-label">Sequencer</span>
     <button class="config-sidebar-btn" data-cfgtab="sequencer">
@@ -1387,6 +1390,36 @@
       </div>
     </div>
 
+    <!-- ═══ Gobo Sets ═══ -->
+    <div class="config-sub-page" id="cfgpage-gobo-sets">
+      <div class="config-section" style="max-width:820px">
+        <h3><span class="section-icon">&#9670;</span> Gobo Sets</h3>
+        <p class="config-desc">
+          Shared gobo wheel libraries (DMX ranges, labels, Touch thumbnails).
+          Assign a set on each <strong>fixture</strong> or <strong>group</strong> in the main UI, or set a type default under
+          <strong>Fixture Library → type → Gobos</strong>.
+          Resolution order: fixture → group → type default.
+        </p>
+        <div style="display:flex;gap:8px;margin-bottom:12px;align-items:center;flex-wrap:wrap">
+          <label style="font-size:12px;color:var(--text-dim)">Set</label>
+          <select id="goboSetPicker" style="flex:1;min-width:200px;max-width:420px"></select>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnNewGoboSet">+ New set</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnDeleteGoboSet" title="Delete selected set">Delete</button>
+        </div>
+        <div class="form-group">
+          <label>Name</label>
+          <input type="text" id="goboSetName" placeholder="e.g. MAC Krypton — Gobos">
+        </div>
+        <div style="font-size:10px;color:var(--text-dim);margin-bottom:8px">Each slot: DMX start–end, label, optional image, optional <b>color</b> (applied on Touch with that gobo unless cleared).</div>
+        <div class="gobo-editor-rows" id="goboSetEditorRows"></div>
+        <button type="button" class="btn btn-secondary btn-sm" id="btnGoboSetAddSlot" style="margin-top:8px">+ Add slot</button>
+        <div class="form-error" id="goboSetError" style="margin-top:10px"></div>
+        <div style="margin-top:14px;display:flex;gap:8px">
+          <button type="button" class="btn btn-primary" id="btnSaveGoboSet">Save set</button>
+        </div>
+      </div>
+    </div>
+
     <!-- ═══ Fixture Library ═══ -->
     <div class="config-sub-page" id="cfgpage-fixture-library">
       <div class="config-section">
@@ -1895,7 +1928,7 @@
     <div class="type-tab-pane" id="typeTabGobos" data-tab="gobos">
       <div class="form-group" id="goboWheelGroup" style="background:var(--input-bg);padding:10px 12px;border-radius:6px;border:1px solid var(--input-border)">
         <label>Gobo Wheel Map</label>
-        <div style="font-size:10px;color:var(--text-dim);margin-bottom:8px">Map DMX values to physical gobo wheel positions. Define the DMX range and label for each gobo slot.</div>
+        <div style="font-size:10px;color:var(--text-dim);margin-bottom:8px">Edits this type&apos;s <b>default gobo set</b>. Create or edit shared libraries under <b>Config → Gobo Sets</b>.</div>
         <div class="gobo-editor-rows" id="goboEditorRows"></div>
         <button class="btn btn-secondary btn-sm" id="btnAddGoboSlot" type="button">+ Add Gobo</button>
       </div>

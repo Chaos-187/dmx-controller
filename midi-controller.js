@@ -35,6 +35,10 @@ try {
 }
 
 const { mapShutterStrobeValue, hasShutterStrobeChannel, getShutterOpenDmxValue, mirrorMotorDmx } = require('./effects-engine');
+const {
+  resolveGoboDmxFromPayload,
+  fixtureMatchesGoboTarget,
+} = require('./lib/gobo-control');
 
 // ─── APC Mini mk2 LED Color Constants (Velocity Palette) ────────────────────
 // The mk2 pad LEDs use velocity 0-127 as an index into a fixed color palette.
@@ -916,13 +920,17 @@ function handleCCMessage(cc, value) {
  * Send a color to all (or group-filtered) fixtures via DMX.
  * Applies the current master dimmer. Returns the list of affected fixture IDs.
  */
-function sendColorToDmx(red, green, blue, white, group_id, activate) {
+function sendColorToDmx(red, green, blue, white, group_id, activate, onlyFixtureIds) {
   const channelMap = getFixtureChannelMapCached();
   const channelUpdates = {};
   const colorFixtureIds = [];
+  const onlySet = Array.isArray(onlyFixtureIds) && onlyFixtureIds.length
+    ? new Set(onlyFixtureIds.map((id) => Number(id)))
+    : null;
 
   for (const fix of channelMap) {
-    if (group_id && !(fix.group_ids || []).includes(group_id)) continue;
+    if (onlySet && !onlySet.has(Number(fix.id))) continue;
+    if (!onlySet && group_id && !(fix.group_ids || []).includes(group_id)) continue;
     if (isAnySequencePlaying?.() && (fix.cell_count || 0) > 0) continue;
     if (touchOverrides?.disabledFixtures?.size) {
       const nid = Number(fix.id);
@@ -995,6 +1003,115 @@ function sendColorToDmx(red, green, blue, white, group_id, activate) {
     }
   }
   return colorFixtureIds;
+}
+
+/**
+ * Set gobo wheel position on matching fixtures; latches override during sequences.
+ * @returns {number[]} affected fixture ids
+ */
+function sendGoboToDmx(actionData, activate) {
+  const channelMap = getFixtureChannelMapCached();
+  const channelUpdates = {};
+  const affectedIds = [];
+  const target = {
+    group_id: actionData.group_id,
+    fixture_type_id: actionData.fixture_type_id,
+    gobo_set_id: actionData.gobo_set_id,
+    fixture_ids: actionData.fixture_ids,
+  };
+
+  if (!activate) {
+    const prevIds = [...touchOverrides.goboOverrideFixtures];
+    const prevColor = touchOverrides.activeGoboOverride?.color;
+    touchOverrides.activeGoboOverride = null;
+    touchOverrides.goboOverrideFixtures.clear();
+    if (prevColor && prevIds.length) {
+      for (const id of prevIds) {
+        touchOverrides.colorOverrideFixtures.delete(id);
+        touchOverrides.colorOverrideFixtures.delete(Number(id));
+      }
+      if (getDmxOutputEnabled() && !isAnySequencePlaying?.()) {
+        sendColorToDmx(
+          prevColor.red || 0, prevColor.green || 0, prevColor.blue || 0, prevColor.white || 0,
+          null, false, prevIds,
+        );
+      }
+    }
+    broadcast({ type: 'goboOverride', active: false });
+    return affectedIds;
+  }
+
+  for (const fix of channelMap) {
+    if (!fixtureMatchesGoboTarget(fix, target)) continue;
+    if (touchOverrides?.disabledFixtures?.size) {
+      const nid = Number(fix.id);
+      if (touchOverrides.disabledFixtures.has(fix.id) || (Number.isFinite(nid) && touchOverrides.disabledFixtures.has(nid))) {
+        continue;
+      }
+    }
+    const dmxVal = resolveGoboDmxFromPayload(fix, actionData);
+    if (dmxVal == null) continue;
+    affectedIds.push(fix.id);
+    touchOverrides.goboOverrideFixtures.add(fix.id);
+    const u = fix.universe;
+    if (!channelUpdates[u]) channelUpdates[u] = {};
+    const goboCh = fix.channels.find((c) => c.type === 'gobo');
+    if (goboCh) channelUpdates[u][goboCh.dmx_address] = dmxVal;
+  }
+
+  if (affectedIds.length === 0) return affectedIds;
+
+  const bundledColor = actionData.color && typeof actionData.color === 'object'
+    ? {
+      red: Math.max(0, Math.min(255, Math.round(+actionData.color.red || 0))),
+      green: Math.max(0, Math.min(255, Math.round(+actionData.color.green || 0))),
+      blue: Math.max(0, Math.min(255, Math.round(+actionData.color.blue || 0))),
+      white: Math.max(0, Math.min(255, Math.round(+actionData.color.white || 0))),
+    }
+    : null;
+  const hasBundledColor = bundledColor && (bundledColor.red || bundledColor.green || bundledColor.blue || bundledColor.white);
+
+  touchOverrides.activeGoboOverride = {
+    dmx_value: resolveGoboDmxFromPayload(
+      channelMap.find((f) => f.id === affectedIds[0]),
+      actionData,
+    ),
+    gobo_set_id: actionData.gobo_set_id,
+    fixture_type_id: actionData.fixture_type_id,
+    group_id: actionData.group_id,
+    slot_index: actionData.slot_index,
+    slot_label: actionData.slot_label,
+    label: actionData.slot_label,
+    color: hasBundledColor ? bundledColor : null,
+  };
+
+  if (hasBundledColor) {
+    for (const id of affectedIds) touchOverrides.colorOverrideFixtures.add(id);
+  }
+
+  const dmxEnabled = getDmxOutputEnabled();
+  if (dmxEnabled) {
+    for (const [u, chMap] of Object.entries(channelUpdates)) {
+      const channels = Object.entries(chMap).map(([ch, val]) => ({ ch: +ch, val }));
+      if (channels.length > 0) {
+        artnetServer.setChannels(+u, channels);
+        dmxUsbServer.setChannels(+u, channels);
+      }
+    }
+    if (hasBundledColor) {
+      sendColorToDmx(
+        bundledColor.red, bundledColor.green, bundledColor.blue, bundledColor.white,
+        null, true, affectedIds,
+      );
+    }
+  }
+  broadcast({
+    type: 'goboOverride',
+    active: true,
+    override: touchOverrides.activeGoboOverride,
+    fixtureIds: affectedIds,
+  });
+  return affectedIds;
 }
 
 /** Set all DMX channels to 255 on every universe in use (or one universe if filtered). */
@@ -1228,6 +1345,18 @@ function executeMidiAction(mapping, isOn) {
       break;
     }
 
+    case 'gobo': {
+      const fixtureIds = sendGoboToDmx(actionData, activate);
+      broadcast({ type: 'midi_action', action: 'gobo', mapping: mapping.name, active: activate, fixtureIds });
+      break;
+    }
+
+    case 'gobo_clear': {
+      if (activate) sendGoboToDmx({}, false);
+      broadcast({ type: 'midi_action', action: 'gobo_clear', mapping: mapping.name, active: false });
+      break;
+    }
+
     case 'color': {
       const { red = 0, green = 0, blue = 0, white = 0, group_id } = actionData;
       if (activate) {
@@ -1432,6 +1561,8 @@ function executeMidiAction(mapping, isOn) {
         touchOverrides.colorOverrideFixtures.clear();
         touchOverrides.smokeOverrideFixtures.clear();
         touchOverrides.atmosphereOverrideFixtures.clear();
+        touchOverrides.goboOverrideFixtures.clear();
+        touchOverrides.activeGoboOverride = null;
         touchOverrides.activeColorOverride = null;
         // Zero out all fixtures to ensure nothing stays lit
         const dmxOutputEnabled = getDmxOutputEnabled();

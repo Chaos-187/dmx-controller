@@ -119,6 +119,7 @@ function initControls() {
   bindSlider('colorIntensity', 'colorIntVal', (v) => {
     S.colorIntensity = v;
     if (S.selectedColor !== null) Actions.colorOn(COLORS[S.selectedColor]);
+    UI.renderGobos();
   });
 
   bindSlider('effectSpeed', 'effectSpeedVal', (v) => {
@@ -161,6 +162,23 @@ function initControls() {
     btnMovers.addEventListener('click', () => moversModal.classList.add('open'));
     document.getElementById('btnCloseMovers').addEventListener('click', () => moversModal.classList.remove('open'));
     moversModal.addEventListener('click', (e) => { if (e.target === moversModal) moversModal.classList.remove('open'); });
+  }
+
+  const gobosModal = document.getElementById('gobosModal');
+  const btnGobos = document.getElementById('btnGobos');
+  const goboColorChk = document.getElementById('goboApplyColorCheck');
+  if (goboColorChk) {
+    goboColorChk.addEventListener('change', () => {
+      S.goboApplyColor = goboColorChk.checked;
+      UI.renderGobos();
+    });
+  }
+  if (btnGobos && gobosModal) {
+    btnGobos.addEventListener('click', () => { UI.renderGobos(); gobosModal.classList.add('open'); });
+    document.getElementById('btnCloseGobos').addEventListener('click', () => gobosModal.classList.remove('open'));
+    gobosModal.addEventListener('click', (e) => { if (e.target === gobosModal) gobosModal.classList.remove('open'); });
+    const btnClear = document.getElementById('btnClearGobo');
+    if (btnClear) btnClear.addEventListener('click', () => { Actions.clearGobo(); UI.renderGobos(); });
   }
 
   const mirrorModal = document.getElementById('mirrorModal');

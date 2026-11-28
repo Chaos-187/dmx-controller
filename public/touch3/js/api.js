@@ -20,8 +20,9 @@ async function fetchAllData() {
     fetch('/api/mover-presets').then((r) => r.json()),
     fetch('/api/dmx/output').then((r) => r.json()),
     fetch('/api/touch/state').then((r) => r.json()),
+    fetch('/api/gobo-catalog').then((r) => r.json()),
   ]);
-  const [fixtures, groups, scenes, activeScene, effects, touchActions, moverPresets, output, touchState] =
+  const [fixtures, groups, scenes, activeScene, effects, touchActions, moverPresets, output, touchState, goboCatalog] =
     results.map((r) => (r.status === 'fulfilled' ? r.value : null));
 
   if (fixtures) {
@@ -39,6 +40,16 @@ async function fetchAllData() {
   if (effects) S.effects = effects;
   if (touchActions) S.touchActions = touchActions;
   if (moverPresets) S.moverPresets = moverPresets;
+  if (Array.isArray(goboCatalog)) {
+    S.goboCatalog = goboCatalog;
+    if (S.selectedGoboSetId == null && goboCatalog.length) {
+      const first = goboCatalog[0];
+      S.selectedGoboSetId = first.gobo_set_id ?? first.fixture_type_id ?? null;
+    }
+    S.selectedGoboTypeId = S.selectedGoboSetId;
+  } else {
+    S.goboCatalog = [];
+  }
   await Favorites.load();
   if (output) S.outputEnabled = output.enabled;
   if (touchState) {
@@ -50,6 +61,9 @@ async function fetchAllData() {
       for (const [gid, val] of Object.entries(touchState.groupDimmers)) {
         S.groupDimmer[+gid] = val;
       }
+    }
+    if (touchState.activeGoboOverride?.label || touchState.activeGoboOverride?.slot_label) {
+      S.activeGoboLabel = touchState.activeGoboOverride.label || touchState.activeGoboOverride.slot_label;
     }
   }
 }
@@ -109,6 +123,14 @@ function connectWebSocket() {
         break;
       case 'groupDimmer':
         if (msg.group_id !== undefined) { S.groupDimmer[msg.group_id] = msg.value; UI.syncGroupDimmers(); }
+        break;
+      case 'goboOverride':
+        if (msg.active && msg.override) {
+          S.activeGoboLabel = msg.override.label || msg.override.slot_label || null;
+        } else {
+          S.activeGoboLabel = null;
+        }
+        UI.renderGobos();
         break;
       case 'scene_activated':
         S.activeSceneId = msg.sceneId != null ? msg.sceneId : null;

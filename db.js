@@ -757,6 +757,14 @@ function init() {
     console.log('[DB] Migrated gobo_wheel_slots: added image_url column');
   }
 
+  migrateGoboSetsV1();
+  try {
+    db.prepare('SELECT color_hex FROM gobo_set_slots LIMIT 1').get();
+  } catch (e) {
+    db.exec("ALTER TABLE gobo_set_slots ADD COLUMN color_hex TEXT DEFAULT ''");
+    console.log('[DB] Migrated gobo_set_slots: color_hex');
+  }
+
   db.exec(`
     CREATE TABLE IF NOT EXISTS satellite_devices (
       id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -3095,7 +3103,7 @@ function getFixture(id) {
   return f;
 }
 
-function createFixture({ name, fixture_type_id, mode_id, universe, address, output_type, notes, invert_pan, invert_tilt, home_pan, home_tilt, rig_x, rig_y, rig_z, rig_order, exclude_from_sequence }) {
+function createFixture({ name, fixture_type_id, mode_id, universe, address, output_type, notes, invert_pan, invert_tilt, home_pan, home_tilt, rig_x, rig_y, rig_z, rig_order, exclude_from_sequence, gobo_set_id }) {
   // Validate type exists
   const type = db.prepare('SELECT * FROM fixture_types WHERE id = ?').get(fixture_type_id);
   if (!type) return { error: 'Fixture type not found' };
@@ -3126,9 +3134,10 @@ function createFixture({ name, fixture_type_id, mode_id, universe, address, outp
     const maxOrder = db.prepare('SELECT COALESCE(MAX(rig_order), -1) + 1 as next FROM fixtures').get().next;
     resolvedRigOrder = maxOrder;
   }
+  const resolvedGoboSet = gobo_set_id ? +gobo_set_id : null;
   const r = db.prepare(
-    `INSERT INTO fixtures (name, fixture_type_id, mode_id, universe, address, output_type, notes, invert_pan, invert_tilt, home_pan, home_tilt, rig_x, rig_y, rig_z, rig_order, exclude_from_sequence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(name, fixture_type_id, resolvedModeId, universe || 1, address, otype, notes || '', invert_pan ? 1 : 0, invert_tilt ? 1 : 0, home_pan ?? 128, home_tilt ?? 128, rig_x ?? 0.5, rig_y ?? 0.5, rig_z ?? 0.5, resolvedRigOrder, exclude_from_sequence ? 1 : 0);
+    `INSERT INTO fixtures (name, fixture_type_id, mode_id, universe, address, output_type, notes, invert_pan, invert_tilt, home_pan, home_tilt, rig_x, rig_y, rig_z, rig_order, exclude_from_sequence, gobo_set_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(name, fixture_type_id, resolvedModeId, universe || 1, address, otype, notes || '', invert_pan ? 1 : 0, invert_tilt ? 1 : 0, home_pan ?? 128, home_tilt ?? 128, rig_x ?? 0.5, rig_y ?? 0.5, rig_z ?? 0.5, resolvedRigOrder, exclude_from_sequence ? 1 : 0, resolvedGoboSet);
 
   invalidateFixtureChannelMapCache();
   return getFixture(r.lastInsertRowid);
@@ -3190,7 +3199,7 @@ function createFixtureBatch(baseFixture, quantity) {
   return { created: created.length, fixtures: created.map(id => getFixture(id)) };
 }
 
-function updateFixture(id, { name, fixture_type_id, mode_id, universe, address, output_type, notes, invert_pan, invert_tilt, home_pan, home_tilt, motion_range, rig_x, rig_y, rig_z, rig_order, exclude_from_sequence }) {
+function updateFixture(id, { name, fixture_type_id, mode_id, universe, address, output_type, notes, invert_pan, invert_tilt, home_pan, home_tilt, motion_range, rig_x, rig_y, rig_z, rig_order, exclude_from_sequence, gobo_set_id }) {
   const existing = db.prepare('SELECT * FROM fixtures WHERE id = ?').get(id);
   if (!existing) return null;
 
@@ -3224,9 +3233,12 @@ function updateFixture(id, { name, fixture_type_id, mode_id, universe, address, 
     ? (motion_range === '' || motion_range == null ? null : Math.max(0.02, Math.min(1, Number(motion_range))))
     : existing.motion_range;
 
+  const resolvedGoboSet = gobo_set_id !== undefined
+    ? (gobo_set_id === '' || gobo_set_id === null ? null : +gobo_set_id)
+    : existing.gobo_set_id;
   db.prepare(
-    `UPDATE fixtures SET name=?, fixture_type_id=?, mode_id=?, universe=?, address=?, output_type=?, notes=?, invert_pan=?, invert_tilt=?, home_pan=?, home_tilt=?, motion_range=?, rig_x=?, rig_y=?, rig_z=?, rig_order=?, exclude_from_sequence=?, updated_at=datetime('now') WHERE id=?`
-  ).run(name || existing.name, typeId, resolvedModeId, univ, addr, otype, notes ?? existing.notes, invert_pan !== undefined ? (invert_pan ? 1 : 0) : existing.invert_pan, invert_tilt !== undefined ? (invert_tilt ? 1 : 0) : existing.invert_tilt, home_pan ?? existing.home_pan ?? 128, home_tilt ?? existing.home_tilt ?? 128, resolvedMotionRange, rig_x ?? existing.rig_x ?? 0.5, rig_y ?? existing.rig_y ?? 0.5, rig_z ?? existing.rig_z ?? 0.5, rig_order ?? existing.rig_order ?? 0, exclude_from_sequence !== undefined ? (exclude_from_sequence ? 1 : 0) : (existing.exclude_from_sequence || 0), id);
+    `UPDATE fixtures SET name=?, fixture_type_id=?, mode_id=?, universe=?, address=?, output_type=?, notes=?, invert_pan=?, invert_tilt=?, home_pan=?, home_tilt=?, motion_range=?, rig_x=?, rig_y=?, rig_z=?, rig_order=?, exclude_from_sequence=?, gobo_set_id=?, updated_at=datetime('now') WHERE id=?`
+  ).run(name || existing.name, typeId, resolvedModeId, univ, addr, otype, notes ?? existing.notes, invert_pan !== undefined ? (invert_pan ? 1 : 0) : existing.invert_pan, invert_tilt !== undefined ? (invert_tilt ? 1 : 0) : existing.invert_tilt, home_pan ?? existing.home_pan ?? 128, home_tilt ?? existing.home_tilt ?? 128, resolvedMotionRange, rig_x ?? existing.rig_x ?? 0.5, rig_y ?? existing.rig_y ?? 0.5, rig_z ?? existing.rig_z ?? 0.5, rig_order ?? existing.rig_order ?? 0, exclude_from_sequence !== undefined ? (exclude_from_sequence ? 1 : 0) : (existing.exclude_from_sequence || 0), resolvedGoboSet, id);
 
   invalidateFixtureChannelMapCache();
   return getFixture(id);
@@ -3931,12 +3943,18 @@ function invalidateFixtureChannelMapCache() {
 function getFixtureChannelMap() {
   if (_fixtureChannelMapCache) return _fixtureChannelMapCache;
 
+  const groupGoboDefaults = {};
+  for (const row of db.prepare('SELECT id, default_gobo_set_id FROM fixture_groups WHERE default_gobo_set_id IS NOT NULL').all()) {
+    groupGoboDefaults[row.id] = row.default_gobo_set_id;
+  }
+
   const fixtures = db.prepare(`
     SELECT f.id, f.name, f.universe, f.address, f.invert_pan, f.invert_tilt,
-           f.home_pan, f.home_tilt, f.motion_range, f.mode_id, f.fixture_type_id,
+           f.home_pan, f.home_tilt, f.motion_range, f.mode_id, f.fixture_type_id, f.gobo_set_id,
            f.rig_x, f.rig_y, f.rig_z, f.rig_order, f.exclude_from_sequence, f.cell_path,
            COALESCE(ftm.channel_count, ft.channel_count) as channel_count,
            ft.name as type_name, ft.category, ft.cell_rows, ft.cell_cols,
+           ft.default_gobo_set_id as type_default_gobo_set_id,
            ftm.name as mode_name
     FROM fixtures f
     JOIN fixture_types ft ON f.fixture_type_id = ft.id
@@ -3944,8 +3962,10 @@ function getFixtureChannelMap() {
     ORDER BY f.universe, f.address
   `).all();
 
-  // Pre-load all color wheel maps (keyed by fixture_type_id)
+  // Pre-load all color / gobo wheel maps (keyed by fixture_type_id)
   const cwMaps = getAllColorWheelMaps();
+  const goboMaps = getAllGoboWheelMaps();
+  const goboSetMaps = getAllGoboSetSlotMaps();
 
   const mapped = fixtures.map(f => {
     // Get channels from the mode (or fall back to fixture_type_id)
@@ -3962,6 +3982,13 @@ function getFixtureChannelMap() {
     const cellNums = channels.filter(ch => ch.cell != null).map(ch => ch.cell);
     const cell_count = cellNums.length > 0 ? Math.max(...cellNums) : 0;
     const color_wheel_map = cwMaps[f.fixture_type_id] || null;
+    const resolved_gobo_set_id = resolveFixtureGoboSetId(
+      { gobo_set_id: f.gobo_set_id, group_ids: group_ids, type_default_gobo_set_id: f.type_default_gobo_set_id },
+      groupGoboDefaults,
+    );
+    const gobo_wheel_map = (resolved_gobo_set_id && goboSetMaps[resolved_gobo_set_id])
+      ? goboSetMaps[resolved_gobo_set_id]
+      : (goboMaps[f.fixture_type_id] || null);
     const cell_path = f.cell_path ? JSON.parse(f.cell_path) : null;
     const _hasPanFine = channels.some(ch => ch.type === 'pan_fine');
     const _hasTiltFine = channels.some(ch => ch.type === 'tilt_fine');
@@ -3971,6 +3998,10 @@ function getFixtureChannelMap() {
       cell_count,
       cell_path,
       color_wheel_map,
+      gobo_wheel_map,
+      gobo_set_id: f.gobo_set_id || null,
+      resolved_gobo_set_id: resolved_gobo_set_id || null,
+      type_default_gobo_set_id: f.type_default_gobo_set_id || null,
       _hasPanFine,
       _hasTiltFine,
       channels: channels.map(ch => {
@@ -4090,14 +4121,208 @@ function deleteColorWheelMap(fixtureTypeId) {
   db.prepare('DELETE FROM color_wheel_colors WHERE fixture_type_id = ?').run(fixtureTypeId);
 }
 
-// ─── Gobo Wheel Maps ─────────────────────────────────────────────────────────
+// ─── Gobo Sets (library) & wheel maps ────────────────────────────────────────
+
+function migrateGoboSetsV1() {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS gobo_sets (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      name            TEXT    NOT NULL,
+      notes           TEXT    DEFAULT '',
+      created_at      TEXT    DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS gobo_set_slots (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      gobo_set_id     INTEGER NOT NULL REFERENCES gobo_sets(id) ON DELETE CASCADE,
+      dmx_start       INTEGER NOT NULL DEFAULT 0,
+      dmx_end         INTEGER NOT NULL DEFAULT 0,
+      label           TEXT    DEFAULT '',
+      image_url       TEXT    DEFAULT '',
+      color_hex       TEXT    DEFAULT '',
+      sort_order      INTEGER DEFAULT 0
+    );
+  `);
+  try {
+    db.prepare('SELECT default_gobo_set_id FROM fixture_types LIMIT 1').get();
+  } catch (e) {
+    db.exec('ALTER TABLE fixture_types ADD COLUMN default_gobo_set_id INTEGER REFERENCES gobo_sets(id) ON DELETE SET NULL');
+    console.log('[DB] Migrated fixture_types: default_gobo_set_id');
+  }
+  try {
+    db.prepare('SELECT gobo_set_id FROM fixtures LIMIT 1').get();
+  } catch (e) {
+    db.exec('ALTER TABLE fixtures ADD COLUMN gobo_set_id INTEGER REFERENCES gobo_sets(id) ON DELETE SET NULL');
+    console.log('[DB] Migrated fixtures: gobo_set_id');
+  }
+  try {
+    db.prepare('SELECT default_gobo_set_id FROM fixture_groups LIMIT 1').get();
+  } catch (e) {
+    db.exec('ALTER TABLE fixture_groups ADD COLUMN default_gobo_set_id INTEGER REFERENCES gobo_sets(id) ON DELETE SET NULL');
+    console.log('[DB] Migrated fixture_groups: default_gobo_set_id');
+  }
+
+  if (getConfig('gobo_sets_migrated_v1') === '1') return;
+
+  const typeIds = db.prepare('SELECT DISTINCT fixture_type_id FROM gobo_wheel_slots').all();
+  for (const row of typeIds) {
+    const typeId = row.fixture_type_id;
+    const ft = db.prepare('SELECT id, name, default_gobo_set_id FROM fixture_types WHERE id = ?').get(typeId);
+    if (!ft) continue;
+    let setId = ft.default_gobo_set_id;
+    if (!setId) {
+      const r = db.prepare('INSERT INTO gobo_sets (name, notes) VALUES (?, ?)').run(
+        `${ft.name} — Gobos`,
+        'Migrated from fixture type Gobos tab',
+      );
+      setId = r.lastInsertRowid;
+      db.prepare('UPDATE fixture_types SET default_gobo_set_id = ? WHERE id = ?').run(setId, typeId);
+    }
+    const legacySlots = db.prepare(
+      'SELECT dmx_start, dmx_end, label, image_url, sort_order FROM gobo_wheel_slots WHERE fixture_type_id = ? ORDER BY sort_order, dmx_start',
+    ).all(typeId);
+    if (legacySlots.length) {
+      _writeGoboSetSlots(setId, legacySlots);
+    }
+  }
+  setConfig('gobo_sets_migrated_v1', '1');
+  console.log('[DB] Gobo sets library migrated (fixture / group / type assignment)');
+}
+
+function resolveFixtureGoboSetId(f, groupDefaultByGroupId) {
+  if (f.gobo_set_id) return f.gobo_set_id;
+  for (const gid of f.group_ids || []) {
+    const fromGroup = groupDefaultByGroupId[gid];
+    if (fromGroup) return fromGroup;
+  }
+  return f.type_default_gobo_set_id || null;
+}
+
+function _writeGoboSetSlots(goboSetId, slots) {
+  db.prepare('DELETE FROM gobo_set_slots WHERE gobo_set_id = ?').run(goboSetId);
+  const ins = db.prepare(
+    'INSERT INTO gobo_set_slots (gobo_set_id, dmx_start, dmx_end, label, image_url, color_hex, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)',
+  );
+  for (let i = 0; i < slots.length; i++) {
+    const s = slots[i];
+    ins.run(goboSetId, s.dmx_start, s.dmx_end, s.label || '', s.image_url || '', s.color_hex || '', s.sort_order ?? i);
+  }
+}
+
+function getGoboSets() {
+  return db.prepare('SELECT * FROM gobo_sets ORDER BY name').all();
+}
+
+function getGoboSet(id) {
+  const set = db.prepare('SELECT * FROM gobo_sets WHERE id = ?').get(id);
+  if (!set) return null;
+  set.slots = getGoboSetSlots(id);
+  return set;
+}
+
+function getGoboSetSlots(goboSetId) {
+  return db.prepare(
+    'SELECT id, dmx_start, dmx_end, label, image_url, color_hex, sort_order FROM gobo_set_slots WHERE gobo_set_id = ? ORDER BY sort_order, dmx_start',
+  ).all(goboSetId);
+}
+
+function getAllGoboSetSlotMaps() {
+  const rows = db.prepare(
+    'SELECT gobo_set_id, dmx_start, dmx_end, label, image_url, color_hex FROM gobo_set_slots ORDER BY gobo_set_id, sort_order, dmx_start',
+  ).all();
+  const maps = {};
+  for (const r of rows) {
+    if (!maps[r.gobo_set_id]) maps[r.gobo_set_id] = [];
+    maps[r.gobo_set_id].push({
+      dmx_start: r.dmx_start,
+      dmx_end: r.dmx_end,
+      label: r.label,
+      image_url: r.image_url,
+      color_hex: r.color_hex || '',
+    });
+  }
+  return maps;
+}
+
+function createGoboSet({ name, notes, slots }) {
+  if (!name || !String(name).trim()) return { error: 'Name is required' };
+  const r = db.prepare('INSERT INTO gobo_sets (name, notes) VALUES (?, ?)').run(name.trim(), notes || '');
+  const id = r.lastInsertRowid;
+  if (Array.isArray(slots) && slots.length) _writeGoboSetSlots(id, slots);
+  invalidateFixtureChannelMapCache();
+  return getGoboSet(id);
+}
+
+function updateGoboSet(id, { name, notes }) {
+  const existing = db.prepare('SELECT * FROM gobo_sets WHERE id = ?').get(id);
+  if (!existing) return null;
+  db.prepare('UPDATE gobo_sets SET name = ?, notes = ? WHERE id = ?').run(
+    name !== undefined ? String(name).trim() : existing.name,
+    notes !== undefined ? notes : existing.notes,
+    id,
+  );
+  invalidateFixtureChannelMapCache();
+  return getGoboSet(id);
+}
+
+function setGoboSetSlots(goboSetId, slots) {
+  const existing = db.prepare('SELECT id FROM gobo_sets WHERE id = ?').get(goboSetId);
+  if (!existing) return { error: 'Gobo set not found' };
+  _writeGoboSetSlots(goboSetId, slots || []);
+  invalidateFixtureChannelMapCache();
+  return getGoboSetSlots(goboSetId);
+}
+
+function deleteGoboSet(id) {
+  const refs = (db.prepare('SELECT COUNT(*) as c FROM fixture_types WHERE default_gobo_set_id = ?').get(id)?.c || 0)
+    + (db.prepare('SELECT COUNT(*) as c FROM fixtures WHERE gobo_set_id = ?').get(id)?.c || 0)
+    + (db.prepare('SELECT COUNT(*) as c FROM fixture_groups WHERE default_gobo_set_id = ?').get(id)?.c || 0);
+  if (refs > 0) return { error: 'Gobo set is still assigned to a fixture type, fixture, or group' };
+  db.prepare('DELETE FROM gobo_sets WHERE id = ?').run(id);
+  invalidateFixtureChannelMapCache();
+  return { deleted: true };
+}
+
+function ensureDefaultGoboSetForType(fixtureTypeId) {
+  const ft = db.prepare('SELECT id, name, default_gobo_set_id FROM fixture_types WHERE id = ?').get(fixtureTypeId);
+  if (!ft) return null;
+  if (ft.default_gobo_set_id) return ft.default_gobo_set_id;
+  const r = db.prepare('INSERT INTO gobo_sets (name, notes) VALUES (?, ?)').run(
+    `${ft.name} — Gobos`,
+    'Default gobo wheel for this fixture type',
+  );
+  const setId = r.lastInsertRowid;
+  db.prepare('UPDATE fixture_types SET default_gobo_set_id = ? WHERE id = ?').run(setId, fixtureTypeId);
+  return setId;
+}
+
+function setFixtureTypeDefaultGoboSet(fixtureTypeId, goboSetId) {
+  const ft = db.prepare('SELECT id FROM fixture_types WHERE id = ?').get(fixtureTypeId);
+  if (!ft) return { error: 'Fixture type not found' };
+  if (goboSetId != null) {
+    const set = db.prepare('SELECT id FROM gobo_sets WHERE id = ?').get(goboSetId);
+    if (!set) return { error: 'Gobo set not found' };
+  }
+  db.prepare('UPDATE fixture_types SET default_gobo_set_id = ? WHERE id = ?').run(goboSetId ?? null, fixtureTypeId);
+  invalidateFixtureChannelMapCache();
+  return getFixtureType(fixtureTypeId);
+}
 
 /**
- * Get the gobo wheel map for a fixture type.
+ * Get the gobo wheel map for a fixture type (default gobo set, else legacy rows).
  */
 function getGoboWheelMap(fixtureTypeId) {
+  const ft = db.prepare('SELECT default_gobo_set_id FROM fixture_types WHERE id = ?').get(fixtureTypeId);
+  if (ft?.default_gobo_set_id) {
+    return getGoboSetSlots(ft.default_gobo_set_id).map((s) => ({
+      dmx_start: s.dmx_start,
+      dmx_end: s.dmx_end,
+      label: s.label,
+      image_url: s.image_url,
+      color_hex: s.color_hex || '',
+    }));
+  }
   return db.prepare(
-    'SELECT id, dmx_start, dmx_end, label, image_url FROM gobo_wheel_slots WHERE fixture_type_id = ? ORDER BY sort_order, dmx_start'
+    'SELECT id, dmx_start, dmx_end, label, image_url FROM gobo_wheel_slots WHERE fixture_type_id = ? ORDER BY sort_order, dmx_start',
   ).all(fixtureTypeId);
 }
 
@@ -4120,17 +4345,9 @@ function getAllGoboWheelMaps() {
  * Set the full gobo wheel map for a fixture type (replaces existing).
  */
 function setGoboWheelMap(fixtureTypeId, slots) {
-  const tx = db.transaction(() => {
-    db.prepare('DELETE FROM gobo_wheel_slots WHERE fixture_type_id = ?').run(fixtureTypeId);
-    const ins = db.prepare(
-      'INSERT INTO gobo_wheel_slots (fixture_type_id, dmx_start, dmx_end, label, image_url, sort_order) VALUES (?, ?, ?, ?, ?, ?)'
-    );
-    for (let i = 0; i < slots.length; i++) {
-      const s = slots[i];
-      ins.run(fixtureTypeId, s.dmx_start, s.dmx_end, s.label || '', s.image_url || '', i);
-    }
-  });
-  tx();
+  const setId = ensureDefaultGoboSetForType(fixtureTypeId);
+  if (!setId) return [];
+  setGoboSetSlots(setId, slots);
   return getGoboWheelMap(fixtureTypeId);
 }
 
@@ -4164,14 +4381,20 @@ function createGroup({ name, color }) {
   return getGroup(result.lastInsertRowid);
 }
 
-function updateGroup(id, { name, color }) {
+function updateGroup(id, { name, color, default_gobo_set_id }) {
   const existing = db.prepare('SELECT * FROM fixture_groups WHERE id = ?').get(id);
   if (!existing) return null;
-  db.prepare('UPDATE fixture_groups SET name = ?, color = ? WHERE id = ?').run(
+  if (default_gobo_set_id !== undefined && default_gobo_set_id !== null && default_gobo_set_id !== '') {
+    const set = db.prepare('SELECT id FROM gobo_sets WHERE id = ?').get(default_gobo_set_id);
+    if (!set) return { error: 'Gobo set not found' };
+  }
+  db.prepare('UPDATE fixture_groups SET name = ?, color = ?, default_gobo_set_id = ? WHERE id = ?').run(
     name !== undefined ? name.trim() : existing.name,
     color !== undefined ? color : existing.color,
-    id
+    default_gobo_set_id !== undefined ? (default_gobo_set_id === '' || default_gobo_set_id === null ? null : +default_gobo_set_id) : existing.default_gobo_set_id,
+    id,
   );
+  invalidateFixtureChannelMapCache();
   return getGroup(id);
 }
 
@@ -5567,6 +5790,8 @@ module.exports = {
   createLedSmokeMachineFixtureType,
   getColorWheelMap, getAllColorWheelMaps, setColorWheelMap, deleteColorWheelMap,
   getGoboWheelMap, getAllGoboWheelMaps, setGoboWheelMap, deleteGoboWheelMap,
+  getGoboSets, getGoboSet, getGoboSetSlots, createGoboSet, updateGoboSet, setGoboSetSlots, deleteGoboSet,
+  setFixtureTypeDefaultGoboSet, resolveFixtureGoboSetId, getAllGoboSetSlotMaps,
   getFixtures, getFixture, createFixture, createFixtureBatch, updateFixture, deleteFixture, updateFixtureRigPositions,
   getRigElements, createRigElement, updateRigElement, deleteRigElement, bulkUpdateRigElements,
   getRigLayouts, getRigLayout, createRigLayout, updateRigLayout, loadRigLayout, deleteRigLayout, setActiveRigLayout, getActiveRigLayout,

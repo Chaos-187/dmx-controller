@@ -10,6 +10,12 @@ const S = {
   effects: [],
   touchActions: [],
   moverPresets: [],
+  goboCatalog: [],
+  selectedGoboSetId: null,
+  selectedGoboTypeId: null,
+  activeGoboLabel: null,
+  /** When true, picking a gobo also latches color on those fixtures (Colors tab selection). */
+  goboApplyColor: true,
   favorites: [],
 
   fixtureEnabled: {},   // fixtureId → bool (mirrors server disabledFixtures)

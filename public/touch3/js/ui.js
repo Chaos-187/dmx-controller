@@ -158,6 +158,7 @@ UI.renderColors = function () {
     bindFavoriteDblTap(el, () => Favorites.buildColor(idx));
   });
   UI.renderPanelNav();
+  UI.renderGobos();
 };
 
 /* ── Effects (tabbed by category) ── */
@@ -316,6 +317,88 @@ UI.renderScenes = function () {
     });
   });
   UI.renderPanelNav();
+};
+
+/* ── Gobos ── */
+function goboCatalogEntryId(entry) {
+  if (!entry) return null;
+  return entry.gobo_set_id != null ? entry.gobo_set_id : entry.fixture_type_id;
+}
+
+UI.renderGobos = function () {
+  const btn = document.getElementById('btnGobos');
+  const hasGoboChannel = (S.fixtures || []).some((f) => (f.channels || []).some((c) => c.type === 'gobo'));
+  const hasCatalog = Array.isArray(S.goboCatalog) && S.goboCatalog.length > 0;
+  if (!hasCatalog && !hasGoboChannel) {
+    if (btn) btn.style.display = 'none';
+    return;
+  }
+  if (btn) {
+    btn.style.display = '';
+    const col = S.goboApplyColor && S.selectedColor != null ? COLORS[S.selectedColor]?.name : '';
+    const suffix = col ? ` + ${col}` : '';
+    btn.textContent = S.activeGoboLabel ? `◆ ${S.activeGoboLabel}${suffix}` : `◆ Gobos${suffix}`;
+  }
+
+  const colorHint = document.getElementById('goboColorHint');
+  const colorChk = document.getElementById('goboApplyColorCheck');
+  if (colorChk) colorChk.checked = !!S.goboApplyColor;
+  if (colorHint) {
+    colorHint.textContent = S.selectedColor != null && COLORS[S.selectedColor]
+      ? `(${COLORS[S.selectedColor].name}, int ${S.colorIntensity})`
+      : '(pick a color on Colors first)';
+  }
+
+  const chips = document.getElementById('goboTypeChips');
+  if (!chips) return;
+  if (!hasCatalog) {
+    chips.innerHTML = '';
+    const grid = document.getElementById('goboSlotGrid');
+    if (grid) {
+      grid.innerHTML = '<div class="scene-empty">Gobo spots on the rig have no wheel map yet. Add slots in Config → Gobo Sets or Fixture Library → Gobos.</div>';
+    }
+    return;
+  }
+  chips.innerHTML = S.goboCatalog.map((entry) => {
+    const id = goboCatalogEntryId(entry);
+    const sel = id === (S.selectedGoboSetId ?? S.selectedGoboTypeId) ? ' active' : '';
+    return '<button type="button" class="chip' + sel + '" data-set="' + id + '">' + esc(entry.name || entry.type_name) + '</button>';
+  }).join('');
+  chips.querySelectorAll('.chip').forEach((el) => {
+    el.addEventListener('click', () => {
+      S.selectedGoboSetId = +el.dataset.set;
+      S.selectedGoboTypeId = S.selectedGoboSetId;
+      UI.renderGobos();
+    });
+  });
+
+  const activeSetId = S.selectedGoboSetId ?? S.selectedGoboTypeId;
+  const entry = S.goboCatalog.find((e) => goboCatalogEntryId(e) === activeSetId) || S.goboCatalog[0];
+  const grid = document.getElementById('goboSlotGrid');
+  if (!grid || !entry) {
+    if (grid) grid.innerHTML = '<div class="scene-empty">No gobo sets on the rig. Assign wheels under Config → Gobo Sets or Fixture Types → Gobos.</div>';
+    return;
+  }
+  grid.innerHTML = entry.slots.map((slot) => {
+    const active = S.activeGoboLabel && (slot.label === S.activeGoboLabel);
+    const img = slot.image_url
+      ? '<img class="gobo-thumb" src="' + esc(slot.image_url) + '" alt="">'
+      : '<span class="gobo-thumb gobo-thumb-empty">' + (slot.label ? esc(slot.label.charAt(0)) : '?') + '</span>';
+    const slotColor = slot.color_hex || (slot.color ? ('#' + [slot.color.red, slot.color.green, slot.color.blue].map((n) => (+(n || 0)).toString(16).padStart(2, '0')).join('')) : '');
+    const colorDot = slotColor
+      ? '<span class="gobo-slot-color" style="background:' + esc(slotColor) + '" title="Configured slot color"></span>'
+      : '';
+    return '<button type="button" class="gobo-slot-btn' + (active ? ' active' : '') + '" data-idx="' + slot.index + '">' +
+      img + colorDot + '<span class="gobo-slot-label">' + esc(slot.label || ('DMX ' + slot.dmx_value)) + '</span></button>';
+  }).join('');
+  grid.querySelectorAll('.gobo-slot-btn').forEach((el) => {
+    el.addEventListener('click', () => {
+      const idx = +el.dataset.idx;
+      S.activeGoboLabel = entry.slots[idx]?.label || null;
+      Actions.applyGoboCatalogEntry(entry, idx);
+      UI.renderGobos();
+    });
+  });
 };
 
 /* ── Mirror ball spin ── */
@@ -672,6 +755,7 @@ UI.renderAll = function () {
   UI.syncEffectSpeed();
   UI.renderScenes();
   UI.renderMovers();
+  UI.renderGobos();
   UI.renderMirror();
   UI.syncMasterDim();
   UI.renderGroupToggles();

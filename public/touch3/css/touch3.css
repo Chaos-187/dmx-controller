@@ -560,6 +560,34 @@ input[type="range"]::-webkit-slider-thumb {
 }
 .mover-sliders { margin-top: 4px; }
 
+.gobo-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; margin-top: 10px;
+}
+.gobo-slot-btn {
+  min-height: 100px; border-radius: 14px; cursor: pointer; padding: 8px 6px;
+  background: var(--btn-face), rgba(255,255,255,.04);
+  border: 1px solid var(--border); color: var(--text);
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 6px;
+  font-size: 11px; font-weight: 600; font-family: var(--font);
+  box-shadow: var(--btn-raise);
+}
+.gobo-slot-btn.active {
+  border-color: var(--cyan); background: var(--btn-face), rgba(34,211,238,.15);
+  box-shadow: var(--btn-raise), 0 0 12px rgba(34,211,238,.25);
+}
+.gobo-thumb {
+  width: 56px; height: 56px; object-fit: cover; border-radius: 10px; border: 1px solid rgba(255,255,255,.12);
+}
+.gobo-thumb-empty {
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(0,0,0,.35); font-size: 22px; font-weight: 700;
+}
+.gobo-slot-label { text-align: center; line-height: 1.2; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.gobo-slot-color {
+  width: 20px; height: 20px; border-radius: 50%; border: 2px solid rgba(255,255,255,.35);
+  box-shadow: 0 0 0 1px rgba(0,0,0,.4);
+}
+
 .mirror-spin-row {
   display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; margin-top: 8px;
 }
