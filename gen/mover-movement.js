@@ -3,7 +3,7 @@
  *
  * Generates movement cues for pan/tilt fixtures using saved mover presets.
  * Section-aware timing: energetic sections get faster cycling, calm sections
- * get slower sweeps. Speed and gobo channels are set directly.
+ * get slower sweeps. Speed channel is set directly (gobos: color track or Touch, not movement).
  *
  * Group-aware: movers in the same fixture group coordinate their movement
  * using sync, mirror, fan, cascade, or opposite patterns.
@@ -25,7 +25,61 @@ const MOVEMENT_STYLES = {
 const DEFAULT_MOVEMENT = { barsPerMove: 2, range: 0.5, speed: 'medium' };
 
 // Speed channel DMX values — most movers use 0 = fastest, 255 = slowest
-const SPEED_DMX = { slow: 200, medium: 140, fast: 40 };
+const SPEED_DMX = { slow: 200, medium: 140, fast: 40, turbo: 8 };
+const ENERGETIC_SECTIONS = new Set(['chorus', 'drop', 'buildup']);
+const REF_BPM = 120;
+const MIN_BPM = 70;
+const MAX_BPM = 185;
+
+function clampBpm(bpm) {
+  return Math.max(MIN_BPM, Math.min(MAX_BPM, bpm || REF_BPM));
+}
+
+/** >1 when the track is slower than reference — longer cue chunks, slower hardware speed DMX. */
+function moverTempoScale(bpm) {
+  return REF_BPM / clampBpm(bpm);
+}
+
+/**
+ * Fixture speed channel DMX (0 = fastest, 255 = slowest on most movers including MAC Krypton).
+ * Scales with song BPM so BEASTs / spots ease off on slow tracks and snap on fast ones.
+ */
+function movementSpeedDmx(speedKey, bpm, energetic, activeSpd) {
+  const spd = activeSpd || SPEED_DMX;
+  const tempo = moverTempoScale(bpm);
+  let key = speedKey || 'medium';
+  if (energetic) {
+    const b = clampBpm(bpm);
+    if (b >= REF_BPM * 1.08) key = 'turbo';
+    else if (b >= 95) key = 'fast';
+    else key = 'medium';
+  }
+  let dmx = Math.round((spd[key] ?? spd.medium) * tempo);
+  if (energetic && clampBpm(bpm) >= REF_BPM) {
+    dmx = Math.min(dmx, spd.turbo ?? 8);
+  }
+  return Math.max(spd.turbo ?? 0, Math.min(spd.slow ?? 255, dmx));
+}
+
+/** hold = pose on; snap = move once to new pose; sweep = short multi-preset travel */
+function pickMovementPhase(sectionLabel, si, ci, gi) {
+  const key = `mvphase-${gi?.groupId ?? 'x'}-${si}-${ci}`;
+  const roll = stableRoll(key);
+  const energetic = ENERGETIC_SECTIONS.has(sectionLabel);
+  if (sectionLabel === 'breakdown' || sectionLabel === 'intro' || sectionLabel === 'outro') {
+    if (roll < 0.65) return 'hold';
+    if (roll < 0.9) return 'snap';
+    return 'sweep';
+  }
+  if (!energetic) {
+    if (roll < 0.5) return 'hold';
+    if (roll < 0.82) return 'snap';
+    return 'sweep';
+  }
+  if (roll < 0.38) return 'hold';
+  if (roll < 0.72) return 'snap';
+  return 'sweep';
+}
 
 /**
  * Generate mover movement cues that reference saved mover presets by ID.
@@ -41,7 +95,8 @@ function generateMoverEffectMovement(cues, movers, sections, ctx) {
   const pool = effects.filter(e => MOVER_FX_TYPES.includes(e.type));
   if (pool.length === 0) return;
 
-  const { durationMs, barMs } = ctx;
+  const { durationMs, barMs, bpm } = ctx;
+  const tempo = moverTempoScale(bpm);
   const useSections = sections && sections.length > 0;
 
   for (let fiIdx = 0; fiIdx < movers.length; fiIdx++) {
@@ -65,7 +120,11 @@ function generateMoverEffectMovement(cues, movers, sections, ctx) {
 
         const rollKey = `mfx-${fix.id}-${sec.label || si}`;
         const effect = pool[Math.floor(stableRoll(rollKey) * pool.length)];
-        const speed = sec.label === 'chorus' || sec.label === 'drop' ? 0.85 : 0.55;
+        const hot = sec.label === 'chorus' || sec.label === 'drop';
+        const bpmNorm = clampBpm(bpm) / REF_BPM;
+        const speed = hot
+          ? Math.min(1, 0.45 + 0.45 * bpmNorm)
+          : Math.min(0.85, 0.35 + 0.35 * bpmNorm);
 
         cues.push({
           lane,
@@ -75,7 +134,7 @@ function generateMoverEffectMovement(cues, movers, sections, ctx) {
           fixture_id: fix.id,
           track: 'move',
           effect_id: effect.id,
-          effect_params: { speed, seconds_per_cycle: 24 },
+          effect_params: { speed, seconds_per_cycle: 24 * tempo },
           channel_values: {},
           color: '#4488ff',
           label: sec.label ? `${sec.label} move` : 'move fx',
@@ -83,6 +142,7 @@ function generateMoverEffectMovement(cues, movers, sections, ctx) {
       }
     } else {
       const effect = pool.find(e => e.type === 'circle') || pool[0];
+      const bpmNorm = clampBpm(bpm) / REF_BPM;
       cues.push({
         lane,
         start_ms: 0,
@@ -91,7 +151,7 @@ function generateMoverEffectMovement(cues, movers, sections, ctx) {
         fixture_id: fix.id,
         track: 'move',
         effect_id: effect.id,
-        effect_params: { speed: 0.6, seconds_per_cycle: 24 },
+        effect_params: { speed: Math.min(0.9, 0.4 + 0.4 * bpmNorm), seconds_per_cycle: 24 * tempo },
         channel_values: {},
         color: '#4488ff',
         label: 'move fx',
@@ -101,7 +161,7 @@ function generateMoverEffectMovement(cues, movers, sections, ctx) {
 }
 
 function generateMoverMovement(cues, movers, sections, beats, ctx, moverPresets) {
-  const { barMs, beatMs, rand, preset, durationMs, snapBar, bpmFactor } = ctx;
+  const { barMs, beatMs, rand, preset, durationMs, snapBar } = ctx;
   const groupMap = ctx.groupMap;
 
   if (!moverPresets || moverPresets.length === 0) {
@@ -109,9 +169,8 @@ function generateMoverMovement(cues, movers, sections, beats, ctx, moverPresets)
     return;
   }
 
-  // Slow-BPM scaling: below 100 BPM, stretch timing and use slower motor speeds
-  const bpm = ctx.bpm || 120;
-  const slowFactor = bpm < 100 ? 1 + (100 - bpm) / 50 : 1; // e.g. 80 BPM → 1.4×, 60 BPM → 1.8×
+  const bpm = ctx.bpm || REF_BPM;
+  const tempo = moverTempoScale(bpm);
 
   const presetIds = moverPresets.map(p => p.id);
   const useSections = sections && sections.length > 0;
@@ -134,14 +193,13 @@ function generateMoverMovement(cues, movers, sections, beats, ctx, moverPresets)
     const fix = movers[mi];
     const existingCue = cues.find(c => c.fixture_id === fix.id);
     const lane = existingCue ? existingCue.lane : mi;
-    const hasGobo = fix.channels.some(ch => ch.type === 'gobo');
     const hasSpeed = fix.channels.some(ch => ch.type === 'speed');
     const gi = moverGroupInfo.get(fix.id);
 
     if (useSections) {
       const MOVE_DENSITY = {
-        intro: 0.4, verse: 0.45, chorus: 0.7, bridge: 0.5,
-        breakdown: 0.25, buildup: 0.3, drop: 0.8, outro: 0.3,
+        intro: 0.35, verse: 0.42, chorus: 0.62, bridge: 0.45,
+        breakdown: 0.22, buildup: 0.58, drop: 0.72, outro: 0.28,
       };
 
       const followedByDrop = sections.map((sec, i) => {
@@ -169,8 +227,13 @@ function generateMoverMovement(cues, movers, sections, beats, ctx, moverPresets)
           coordMode = sectionCoordModes.get(key);
         }
 
-        const chunkBars = Math.max(1, Math.round(style.barsPerMove * 2 * slowFactor));
-        const chunkMs = chunkBars * barMs;
+        const energetic = ENERGETIC_SECTIONS.has(sec.label);
+        const holdSection = sec.label === 'breakdown' || sec.label === 'intro' || sec.label === 'outro';
+        let chunkBars = energetic
+          ? Math.max(0.75, style.barsPerMove * tempo * 1.1)
+          : Math.max(1, Math.round(style.barsPerMove * tempo * 1.35));
+        if (holdSection) chunkBars = Math.max(2, chunkBars * 1.4);
+        const chunkMs = Math.max(barMs * 0.5, chunkBars * barMs);
         const chunkBeats = chunkBars * 4;
         const numChunks = Math.max(1, Math.floor(secDurMs / chunkMs));
         const baseDensity = MOVE_DENSITY[sec.label] || 0.5;
@@ -195,18 +258,15 @@ function generateMoverMovement(cues, movers, sections, beats, ctx, moverPresets)
             density = baseDensity + (ceiling - baseDensity) * progress;
           }
 
-          // ── Group-aware move decision ──
-          // For grouped movers, the "should this chunk move?" decision is
-          // made once (by the first member) and all members follow suit.
-          const forceMove = ci === 0 && (sec.label === 'chorus' || sec.label === 'drop');
+          const phase = pickMovementPhase(sec.label, si, ci, gi);
           let shouldChange;
           if (gi) {
-            // Use group-stable seed so all members get the same roll
             const groupRollKey = `mv-${gi.groupId}-${si}-${ci}`;
-            shouldChange = forceMove || stableRoll(groupRollKey) < density;
+            shouldChange = phase !== 'hold' && (phase === 'sweep' || stableRoll(groupRollKey) < density);
           } else {
-            shouldChange = forceMove || rand() < density;
+            shouldChange = phase !== 'hold' && (phase === 'sweep' || rand() < density);
           }
+          if (lastMoverPresetId == null) shouldChange = true;
 
           // ── Group-coordinated preset ordering (stable per group+chunk) ──
           const presetRollKey = gi
@@ -235,30 +295,24 @@ function generateMoverMovement(cues, movers, sections, beats, ctx, moverPresets)
             pickedPresetId = lastMoverPresetId;
           }
 
-          // On a *voluntary* change, sweep through a short chain in one cue (smoothstep
-          // in the engine). On hold bars, a single pose so output stays constant.
           const chVals = {};
-          if (shouldChange && coordPresetIds.length >= 2) {
-            chVals.mover_preset_ids = coordPresetIds.slice(0, Math.min(5, coordPresetIds.length));
+          if (phase === 'sweep' && shouldChange && coordPresetIds.length >= 2) {
+            chVals.mover_preset_ids = coordPresetIds.slice(0, Math.min(3, coordPresetIds.length));
           } else {
             chVals.mover_preset_id = pickedPresetId;
           }
 
           if (hasSpeed) {
-            const baseSpeedDmx = activeSpd[style.speed] || activeSpd.medium;
-            const bpmSpeedBoost = Math.round(baseSpeedDmx * (1 - bpmFactor * 0.3));
-            // Slow BPM: push speed toward slower end (higher DMX)
-            chVals.speed = Math.min(255, Math.max(0, Math.round(bpmSpeedBoost * slowFactor)));
-          }
-
-          if (hasGobo && (sec.label === 'chorus' || sec.label === 'drop'
-              || (sec.label === 'buildup' && bpmFactor > 0.5))) {
-            const goboKey = gi ? `gobo-${gi.groupId}-${si}` : `gobo-${fix.id}-${si}`;
-            chVals.gobo = Math.floor(stableRoll(goboKey) * 8) * 16;
+            let spd = movementSpeedDmx(style.speed, bpm, energetic && phase !== 'hold', activeSpd);
+            if (phase === 'hold') spd = Math.min(255, spd + (energetic ? 28 : 45));
+            else if (phase === 'snap') spd = Math.min(255, Math.round(spd * 0.85));
+            chVals.speed = spd;
           }
 
           // ── Group-coordinated timing offset (cascade mode) ──
-          const cascadeSpreadMs = Math.min(beatMs * 0.5, chunkDur * 0.3);
+          const cascadeSpreadMs = coordMode === 'cascade'
+            ? Math.min(beatMs * (phase === 'snap' ? 1.2 : 0.85), chunkDur * 0.55)
+            : Math.min(beatMs * 0.4, chunkDur * 0.25);
           const timingOffset = gi
             ? getTimingOffset(gi, coordMode, cascadeSpreadMs)
             : 0;
@@ -287,7 +341,8 @@ function generateMoverMovement(cues, movers, sections, beats, ctx, moverPresets)
       const chVals = { mover_preset_id: pickedPresetId };
 
       if (hasSpeed) {
-        chVals.speed = Math.min(255, Math.max(0, Math.round(SPEED_DMX.medium * (1 - bpmFactor * 0.3) * slowFactor)));
+        const activeSpd = ctx.activeSpeedDmx || SPEED_DMX;
+        chVals.speed = movementSpeedDmx('medium', bpm, false, activeSpd);
       }
 
       cues.push({
@@ -307,4 +362,7 @@ function generateMoverMovement(cues, movers, sections, beats, ctx, moverPresets)
   cues.sort((a, b) => a.start_ms - b.start_ms || a.lane - b.lane);
 }
 
-module.exports = { MOVEMENT_STYLES, DEFAULT_MOVEMENT, SPEED_DMX, generateMoverMovement };
+module.exports = {
+  MOVEMENT_STYLES, DEFAULT_MOVEMENT, SPEED_DMX, generateMoverMovement,
+  moverTempoScale, movementSpeedDmx, REF_BPM,
+};

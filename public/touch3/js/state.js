@@ -14,8 +14,16 @@ const S = {
   selectedGoboSetId: null,
   selectedGoboTypeId: null,
   activeGoboLabel: null,
+  /** fixtureId (string) → override from server (per-fixture gobos). */
+  goboOverrideByFixture: {},
+  /** fixtureId → { dmx_value } — venue focus latch from server */
+  focusOverrideByFixture: {},
   /** When true, picking a gobo also latches color on those fixtures (Colors tab selection). */
   goboApplyColor: true,
+  /** Empty = all fixtures on the selected gobo wheel; non-empty = explicit many-to-many targets. */
+  goboTargetGroupIds: new Set(),
+  /** Single fixture selected for gobo assign (tap again to deselect). */
+  goboFocusFixtureId: null,
   favorites: [],
 
   fixtureEnabled: {},   // fixtureId → bool (mirrors server disabledFixtures)
@@ -197,6 +205,32 @@ function getSelectedMovers() {
   const movers = getEnabledFixtures(getMoverFixtures());
   if (S.selectedMovers.size === 0) return movers;
   return movers.filter((f) => S.selectedMovers.has(f.id));
+}
+
+function moversWithFocusChannel(list) {
+  return (list || getSelectedMovers()).filter((f) => (f.channels || []).some((c) => c.type === 'focus'));
+}
+
+function focusValueForMoverSelection() {
+  const movers = moversWithFocusChannel();
+  if (!movers.length) return 128;
+  const vals = movers.map((f) => {
+    const ov = S.focusOverrideByFixture[f.id] || S.focusOverrideByFixture[String(f.id)];
+    return ov?.dmx_value;
+  }).filter((v) => v != null);
+  if (!vals.length) return 128;
+  return Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
+}
+
+function focusValueForFixtureList(fixtures) {
+  const list = (fixtures || []).filter((f) => (f.channels || []).some((c) => c.type === 'focus'));
+  if (!list.length) return 128;
+  const vals = list.map((f) => {
+    const ov = S.focusOverrideByFixture[f.id] || S.focusOverrideByFixture[String(f.id)];
+    return ov?.dmx_value;
+  }).filter((v) => v != null);
+  if (!vals.length) return 128;
+  return Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
 }
 
 /** Press-and-hold or tap-to-toggle behavior for a button, following holdMode(). */

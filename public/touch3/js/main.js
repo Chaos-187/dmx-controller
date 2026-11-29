@@ -146,8 +146,19 @@ function initControls() {
   bindSlider('manualPan', 'panVal', sendPosition);
   bindSlider('manualTilt', 'tiltVal', sendPosition);
   bindSlider('manualSpeed', 'speedVal', sendPosition);
+  const sendFocus = () => {
+    const targets = moversWithFocusChannel().map((f) => f.id);
+    if (!targets.length) return;
+    Actions.setFocusOverride(targets, +document.getElementById('manualFocus').value);
+  };
+  bindSlider('manualFocus', 'focusVal', sendFocus);
   document.getElementById('btnClearMove').addEventListener('click', () => {
     Actions.clearMovementOverride(getSelectedMovers().map((f) => f.id));
+  });
+  document.getElementById('btnClearFocus')?.addEventListener('click', () => {
+    const ids = moversWithFocusChannel().map((f) => f.id);
+    Actions.clearFocusOverride(ids.length ? ids : null);
+    UI.renderMovers();
   });
 
   // Lights modal
@@ -179,6 +190,33 @@ function initControls() {
     gobosModal.addEventListener('click', (e) => { if (e.target === gobosModal) gobosModal.classList.remove('open'); });
     const btnClear = document.getElementById('btnClearGobo');
     if (btnClear) btnClear.addEventListener('click', () => { Actions.clearGobo(); UI.renderGobos(); });
+    const sendGoboFocus = () => {
+      const entry = S.goboCatalog.find((e) => {
+        const id = e.gobo_set_id != null ? e.gobo_set_id : e.fixture_type_id;
+        return id === (S.selectedGoboSetId ?? S.selectedGoboTypeId);
+      }) || S.goboCatalog[0];
+      if (!entry || !goboTargetsOpen()) return;
+      const targets = goboFixturesInApplyScope(entry)
+        .filter((f) => (f.channels || []).some((c) => c.type === 'focus'))
+        .map((f) => f.id);
+      if (!targets.length) return;
+      Actions.setFocusOverride(targets, +document.getElementById('goboManualFocus').value);
+    };
+    bindSlider('goboManualFocus', 'goboFocusVal', sendGoboFocus);
+    document.getElementById('btnClearGoboFocus')?.addEventListener('click', () => {
+      const entry = S.goboCatalog.find((e) => {
+        const id = e.gobo_set_id != null ? e.gobo_set_id : e.fixture_type_id;
+        return id === (S.selectedGoboSetId ?? S.selectedGoboTypeId);
+      }) || S.goboCatalog[0];
+      let ids = null;
+      if (entry && goboTargetsOpen()) {
+        ids = goboFixturesInApplyScope(entry)
+          .filter((f) => (f.channels || []).some((c) => c.type === 'focus'))
+          .map((f) => f.id);
+        if (!ids.length) ids = null;
+      }
+      Actions.clearFocusOverride(ids).then(() => UI.renderGobos());
+    });
   }
 
   const mirrorModal = document.getElementById('mirrorModal');

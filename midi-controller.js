@@ -34,7 +34,10 @@ try {
   console.warn('[MIDI] jzz module not available — MIDI controller disabled');
 }
 
-const { mapShutterStrobeValue, hasShutterStrobeChannel, getShutterOpenDmxValue, mirrorMotorDmx } = require('./effects-engine');
+const {
+  mapShutterStrobeValue, hasShutterStrobeChannel, getShutterOpenDmxValue, mirrorMotorDmx,
+  findFixtureShutterChannel, shutterOpenDmxForChannel,
+} = require('./effects-engine');
 const {
   resolveGoboDmxFromPayload,
   fixtureMatchesGoboTarget,
@@ -164,6 +167,7 @@ let applyMasterDimmer;
 let applyTouchDimmerChain;
 let applyInvert;
 let pauseAllSequences;
+let nudgeActiveSequenceFrames;
 let getFixtureChannelMapCached;
 let getFixtureChannelMapByIdMap;
 let persistTouchGroupDimmers;
@@ -355,6 +359,7 @@ function init(deps) {
   });
   applyInvert              = deps.applyInvert;
   pauseAllSequences        = deps.pauseAllSequences;
+  nudgeActiveSequenceFrames = deps.nudgeActiveSequenceFrames || (() => {});
   getFixtureChannelMapCached = deps.getFixtureChannelMapCached;
   getFixtureChannelMapByIdMap = deps.getFixtureChannelMapByIdMap;
   persistTouchGroupDimmers = deps.persistTouchGroupDimmers || null;
@@ -484,7 +489,12 @@ function stop() {
   connected = false;
   currentDeviceName = '';
   console.log('[MIDI] Disconnected');
-  broadcast({ type: 'midi_status', connected: false, device: null });
+  broadcast({
+    type: 'midi_status',
+    connected: false,
+    device: null,
+    enabled: isMidiEnabled(),
+  });
 }
 
 /**
@@ -943,6 +953,7 @@ function sendColorToDmx(red, green, blue, white, group_id, activate, onlyFixture
     if (!channelUpdates[u]) channelUpdates[u] = [];
     const fixHasDimmer = fix.channels.some(c => c.type === 'dimmer');
     let fixtureHasLight = false;
+    let wroteColorWheel = false;
     for (const ch of fix.channels) {
       const colorMap = { red, green, blue, white };
       if (colorMap[ch.type] !== undefined) {
@@ -964,7 +975,9 @@ function sendColorToDmx(red, green, blue, white, group_id, activate, onlyFixture
             const dist = (cr-red)*(cr-red) + (cg-green)*(cg-green) + (cb-blue)*(cb-blue);
             if (dist < bestDist) { bestDist = dist; best = entry; }
           }
-          channelUpdates[u].push({ ch: ch.dmx_address, val: best ? best.dmx_start : 0 });
+          const wheelVal = best ? best.dmx_start : 0;
+          channelUpdates[u].push({ ch: ch.dmx_address, val: wheelVal });
+          if (wheelVal > 0) wroteColorWheel = true;
         } else {
           channelUpdates[u].push({ ch: ch.dmx_address, val: 0 });
         }
@@ -976,13 +989,19 @@ function sendColorToDmx(red, green, blue, white, group_id, activate, onlyFixture
         channelUpdates[u].push({ ch: ch.dmx_address, val: 0 });
       }
     }
-    if (activate && fixtureHasLight) {
-      for (const ch of fix.channels) {
-        if (hasShutterStrobeChannel(ch)) {
-          let sVal = getShutterOpenDmxValue(ch);
-          if (typeof applyInvert === 'function') sVal = applyInvert(sVal, ch);
-          channelUpdates[u].push({ ch: ch.dmx_address, val: sVal });
-          break;
+    if (activate && (fixtureHasLight || wroteColorWheel)) {
+      const shutterCh = findFixtureShutterChannel(fix.channels);
+      if (shutterCh) {
+        let sVal = shutterOpenDmxForChannel(shutterCh);
+        if (typeof applyInvert === 'function') sVal = applyInvert(sVal, shutterCh);
+        channelUpdates[u].push({ ch: shutterCh.dmx_address, val: sVal });
+      }
+      if (!fixtureHasLight) {
+        // Spots with separate dimmer (e.g. MAC Krypton): ensure brightness when only wheel changed
+        const dimCh = fix.channels.find((c) => c.type === 'dimmer');
+        if (dimCh) {
+          const dVal = applyTouchDimmerChain(255, fix, 'dimmer');
+          channelUpdates[u].push({ ch: dimCh.dmx_address, val: dVal });
         }
       }
       if (fix.category === 'mirror_ball') {
@@ -1005,6 +1024,17 @@ function sendColorToDmx(red, green, blue, white, group_id, activate, onlyFixture
   return colorFixtureIds;
 }
 
+/** Push latched color to DMX when idle, or refresh one sequence frame when playing. */
+function reapplyActiveColorOverrideToDmx() {
+  const ov = activeColorOverride || touchOverrides?.activeColorOverride;
+  if (!getDmxOutputEnabled?.() || !ov) return;
+  if (isAnySequencePlaying?.()) {
+    nudgeActiveSequenceFrames?.();
+    return;
+  }
+  sendColorToDmx(ov.red || 0, ov.green || 0, ov.blue || 0, ov.white || 0, ov.group_id, true);
+}
+
 /**
  * Set gobo wheel position on matching fixtures; latches override during sequences.
  * @returns {number[]} affected fixture ids
@@ -1022,44 +1052,25 @@ function sendGoboToDmx(actionData, activate) {
 
   if (!activate) {
     const prevIds = [...touchOverrides.goboOverrideFixtures];
-    const prevColor = touchOverrides.activeGoboOverride?.color;
+    const colorIds = [];
+    for (const id of prevIds) {
+      const ov = touchOverrides.goboOverrideByFixture?.get(id)
+        || touchOverrides.goboOverrideByFixture?.get(Number(id));
+      if (ov?.color) colorIds.push(id);
+      touchOverrides.colorOverrideFixtures.delete(id);
+      touchOverrides.colorOverrideFixtures.delete(Number(id));
+    }
     touchOverrides.activeGoboOverride = null;
     touchOverrides.goboOverrideFixtures.clear();
-    if (prevColor && prevIds.length) {
-      for (const id of prevIds) {
-        touchOverrides.colorOverrideFixtures.delete(id);
-        touchOverrides.colorOverrideFixtures.delete(Number(id));
-      }
-      if (getDmxOutputEnabled() && !isAnySequencePlaying?.()) {
-        sendColorToDmx(
-          prevColor.red || 0, prevColor.green || 0, prevColor.blue || 0, prevColor.white || 0,
-          null, false, prevIds,
-        );
-      }
+    if (touchOverrides.goboOverrideByFixture) touchOverrides.goboOverrideByFixture.clear();
+    if (colorIds.length && getDmxOutputEnabled() && !isAnySequencePlaying?.()) {
+      sendColorToDmx(0, 0, 0, 0, null, false, colorIds);
     }
-    broadcast({ type: 'goboOverride', active: false });
+    broadcast({ type: 'goboOverride', active: false, goboByFixture: {} });
     return affectedIds;
   }
 
-  for (const fix of channelMap) {
-    if (!fixtureMatchesGoboTarget(fix, target)) continue;
-    if (touchOverrides?.disabledFixtures?.size) {
-      const nid = Number(fix.id);
-      if (touchOverrides.disabledFixtures.has(fix.id) || (Number.isFinite(nid) && touchOverrides.disabledFixtures.has(nid))) {
-        continue;
-      }
-    }
-    const dmxVal = resolveGoboDmxFromPayload(fix, actionData);
-    if (dmxVal == null) continue;
-    affectedIds.push(fix.id);
-    touchOverrides.goboOverrideFixtures.add(fix.id);
-    const u = fix.universe;
-    if (!channelUpdates[u]) channelUpdates[u] = {};
-    const goboCh = fix.channels.find((c) => c.type === 'gobo');
-    if (goboCh) channelUpdates[u][goboCh.dmx_address] = dmxVal;
-  }
-
-  if (affectedIds.length === 0) return affectedIds;
+  if (!touchOverrides.goboOverrideByFixture) touchOverrides.goboOverrideByFixture = new Map();
 
   const bundledColor = actionData.color && typeof actionData.color === 'object'
     ? {
@@ -1071,6 +1082,48 @@ function sendGoboToDmx(actionData, activate) {
     : null;
   const hasBundledColor = bundledColor && (bundledColor.red || bundledColor.green || bundledColor.blue || bundledColor.white);
 
+  for (const fix of channelMap) {
+    if (!fixtureMatchesGoboTarget(fix, target)) continue;
+    if (touchOverrides?.disabledFixtures?.size) {
+      const nid = Number(fix.id);
+      if (touchOverrides.disabledFixtures.has(fix.id) || (Number.isFinite(nid) && touchOverrides.disabledFixtures.has(nid))) {
+        continue;
+      }
+    }
+    const dmxVal = resolveGoboDmxFromPayload(fix, actionData);
+    if (dmxVal == null) continue;
+
+    const prevOv = touchOverrides.goboOverrideByFixture.get(fix.id)
+      || touchOverrides.goboOverrideByFixture.get(Number(fix.id));
+    if (prevOv?.color && !hasBundledColor) {
+      touchOverrides.colorOverrideFixtures.delete(fix.id);
+      touchOverrides.colorOverrideFixtures.delete(Number(fix.id));
+      if (getDmxOutputEnabled() && !isAnySequencePlaying?.()) {
+        sendColorToDmx(0, 0, 0, 0, null, false, [fix.id]);
+      }
+    }
+
+    const slotLabel = actionData.slot_label
+      || (actionData.slot_index != null && fix.gobo_wheel_map?.[actionData.slot_index]?.label)
+      || null;
+    touchOverrides.goboOverrideByFixture.set(fix.id, {
+      dmx_value: dmxVal,
+      slot_index: actionData.slot_index,
+      slot_label: slotLabel,
+      label: slotLabel || actionData.slot_label,
+      color: hasBundledColor ? bundledColor : null,
+    });
+
+    affectedIds.push(fix.id);
+    touchOverrides.goboOverrideFixtures.add(fix.id);
+    const u = fix.universe;
+    if (!channelUpdates[u]) channelUpdates[u] = {};
+    const goboCh = fix.channels.find((c) => c.type === 'gobo');
+    if (goboCh) channelUpdates[u][goboCh.dmx_address] = dmxVal;
+  }
+
+  if (affectedIds.length === 0) return affectedIds;
+
   touchOverrides.activeGoboOverride = {
     dmx_value: resolveGoboDmxFromPayload(
       channelMap.find((f) => f.id === affectedIds[0]),
@@ -1079,6 +1132,7 @@ function sendGoboToDmx(actionData, activate) {
     gobo_set_id: actionData.gobo_set_id,
     fixture_type_id: actionData.fixture_type_id,
     group_id: actionData.group_id,
+    fixture_ids: Array.isArray(actionData.fixture_ids) ? actionData.fixture_ids : undefined,
     slot_index: actionData.slot_index,
     slot_label: actionData.slot_label,
     label: actionData.slot_label,
@@ -1110,6 +1164,7 @@ function sendGoboToDmx(actionData, activate) {
     active: true,
     override: touchOverrides.activeGoboOverride,
     fixtureIds: affectedIds,
+    goboByFixture: Object.fromEntries(touchOverrides.goboOverrideByFixture),
   });
   return affectedIds;
 }
@@ -1359,20 +1414,26 @@ function executeMidiAction(mapping, isOn) {
 
     case 'color': {
       const { red = 0, green = 0, blue = 0, white = 0, group_id } = actionData;
+      const affectedIds = getAffectedFixtureIds(group_id);
       if (activate) {
         if (mapping.toggle_mode === 'toggle') {
           releaseOtherCompanionColorToggles(mapping.id);
         }
         activeColorOverride = { red, green, blue, white, group_id };
         touchOverrides.activeColorOverride = { red, green, blue, white, group_id };
-        if (!isAnySequencePlaying()) {
-          sendColorToDmx(red, green, blue, white, group_id, true);
-        }
+        for (const id of affectedIds) touchOverrides.colorOverrideFixtures.add(id);
+        reapplyActiveColorOverrideToDmx();
       } else {
+        for (const id of affectedIds) {
+          touchOverrides.colorOverrideFixtures.delete(id);
+          touchOverrides.colorOverrideFixtures.delete(Number(id));
+        }
         activeColorOverride = null;
         touchOverrides.activeColorOverride = null;
         if (!isAnySequencePlaying()) {
           sendColorToDmx(red, green, blue, white, group_id, false);
+        } else {
+          nudgeActiveSequenceFrames?.();
         }
       }
       broadcast({ type: 'midi_action', action: 'color', mapping: mapping.name, active: activate });
@@ -1562,6 +1623,7 @@ function executeMidiAction(mapping, isOn) {
         touchOverrides.smokeOverrideFixtures.clear();
         touchOverrides.atmosphereOverrideFixtures.clear();
         touchOverrides.goboOverrideFixtures.clear();
+        touchOverrides.goboOverrideByFixture?.clear();
         touchOverrides.activeGoboOverride = null;
         touchOverrides.activeColorOverride = null;
         // Zero out all fixtures to ensure nothing stays lit
@@ -1772,11 +1834,13 @@ function registerRoutes(app) {
     } else {
       stop();
     }
-    res.json({
+    const payload = {
       enabled: isMidiEnabled(),
       connected: isMidiEnabled() && connected,
       device: isMidiEnabled() ? currentDeviceName : null,
-    });
+    };
+    broadcast({ type: 'midi_status', ...payload });
+    res.json(payload);
   });
 
   app.get('/api/midi/ports', (req, res) => {
@@ -2413,7 +2477,10 @@ function clearCompanionColorOverride() {
     if (deactivateCompanionColorKey(key)) cleared++;
   }
   activeColorOverride = null;
-  if (touchOverrides) touchOverrides.activeColorOverride = null;
+  if (touchOverrides) {
+    touchOverrides.activeColorOverride = null;
+    touchOverrides.colorOverrideFixtures.clear();
+  }
   if (getDmxOutputEnabled()) {
     if (ov) {
       sendColorToDmx(ov.red || 0, ov.green || 0, ov.blue || 0, ov.white || 0, ov.group_id, false);
@@ -2465,6 +2532,7 @@ module.exports = {
   registerRoutes,
   triggerAction,
   clearCompanionColorOverride,
+  reapplyActiveColorOverrideToDmx,
   clearMidiRunningEffects,
   PAGE_NAMES,
   PAGE_COUNT,

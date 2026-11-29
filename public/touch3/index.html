@@ -186,7 +186,8 @@
     <div class="modal-head">
       <h2>&#127919; Movers</h2>
       <div class="modal-head-actions">
-        <button class="mini-btn" id="btnClearMove">Clear Override</button>
+        <button class="mini-btn" id="btnClearFocus" title="Clear focus latch">Clear Focus</button>
+        <button class="mini-btn" id="btnClearMove">Clear Move</button>
         <button class="modal-close" id="btnCloseMovers">&#10005;</button>
       </div>
     </div>
@@ -197,6 +198,8 @@
         <div class="slider-row"><span class="s-label">Pan</span><input type="range" id="manualPan" min="0" max="255" value="128"><span class="s-val" id="panVal">128</span></div>
         <div class="slider-row"><span class="s-label">Tilt</span><input type="range" id="manualTilt" min="0" max="255" value="128"><span class="s-val" id="tiltVal">128</span></div>
         <div class="slider-row"><span class="s-label">Speed</span><input type="range" id="manualSpeed" min="0" max="255" value="128"><span class="s-val" id="speedVal">128</span></div>
+        <p class="fav-hint" id="moverFocusHint" style="margin:10px 0 6px">Focus (venue): adjust beam sharpness for selected movers. Saved automatically — survives sequences.</p>
+        <div class="slider-row" id="moverFocusRow"><span class="s-label">Focus</span><input type="range" id="manualFocus" min="0" max="255" value="128"><span class="s-val" id="focusVal">128</span></div>
       </div>
     </div>
   </div>
@@ -208,6 +211,7 @@
     <div class="modal-head">
       <h2>&#128311; Gobos</h2>
       <div class="modal-head-actions">
+        <button class="mini-btn" id="btnClearGoboFocus" title="Clear focus latch for targeted fixtures">Clear Focus</button>
         <button class="mini-btn" id="btnClearGobo">Clear Override</button>
         <button class="modal-close" id="btnCloseGobos">&#10005;</button>
       </div>
@@ -218,6 +222,14 @@
         <input type="checkbox" id="goboApplyColorCheck" checked style="accent-color:var(--accent)">
         <span>Apply color from Colors tab <span id="goboColorHint" style="color:var(--text-dim)">(pick a color first)</span></span>
       </label>
+      <p class="fav-hint" id="goboTargetHint">Tap one fixture (or a group), then pick a gobo slot. The name under each fixture shows its current gobo.</p>
+      <p class="fav-hint" style="margin-top:0;margin-bottom:6px;font-size:11px">Groups (optional)</p>
+      <div class="chip-row" id="goboTargetGroups"></div>
+      <p class="fav-hint" style="margin-top:0;margin-bottom:6px;font-size:11px">Fixtures</p>
+      <div class="chip-row" id="goboTargetFixtures"></div>
+      <p class="fav-hint" id="goboFocusHint" style="margin:10px 0 6px;display:none">Focus (venue): for targeted fixtures with a focus channel — overrides sequences until cleared.</p>
+      <div class="slider-row" id="goboFocusRow" style="display:none"><span class="s-label">Focus</span><input type="range" id="goboManualFocus" min="0" max="255" value="128"><span class="s-val" id="goboFocusVal">128</span></div>
+      <p class="fav-hint" style="margin-top:0;margin-bottom:8px;font-size:11px">Gobo wheel</p>
       <div class="chip-row" id="goboTypeChips"></div>
       <div class="gobo-grid" id="goboSlotGrid"></div>
     </div>

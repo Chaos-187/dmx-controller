@@ -68,6 +68,7 @@ const {
   RIG_EFFECT_TYPES, SOUND_EFFECT_TYPES,
   PAN_TILT, COLOR_CHANNELS,
   hasShutterStrobeChannel, getShutterOpenDmxValue, getShutterOffDmxValue, mapShutterStrobeValue, ensureShutterOpenInUpdates,
+  findFixtureShutterChannel, shutterOpenDmxForChannel,
   moverAbsoluteAxisDmx,
   mirrorMotorDmx,
 } = require('./effects-engine');
@@ -2809,9 +2810,14 @@ const touchOverrides = {
   atmosphereOverrideFixtures: new Set(), // fixture IDs with atmosphere/fire overridden (manual only)
   /** MIDI / OS2L live color — applied as overlay each sequence tick (movement continues). */
   activeColorOverride: null,
-  /** Live gobo selection — overrides gobo channel during sequences. */
+  /** Live gobo selection — last applied (summary for UI); per-fixture state in goboOverrideByFixture. */
   activeGoboOverride: null,
   goboOverrideFixtures: new Set(),
+  /** fixtureId → { dmx_value, slot_index, slot_label, label, color? } */
+  goboOverrideByFixture: new Map(),
+  /** Venue focus latch (per fixture) — survives sequence playback; stored in config. */
+  focusOverrideFixtures: new Set(),
+  focusOverrideByFixture: new Map(),
   /** True while Full On is held — blocks effect ticks from overwriting DMX. */
   fullOnHold: false,
   /** Stream Deck Colors page: true = push on/release off, false = tap toggle. */
@@ -2819,6 +2825,34 @@ const touchOverrides = {
 };
 
 const TOUCH_GROUP_DIMMERS_CONFIG_KEY = 'touch_group_dimmers';
+const TOUCH_FOCUS_OVERRIDES_CONFIG_KEY = 'touch_focus_overrides';
+
+function loadTouchFocusOverrides() {
+  try {
+    const raw = db.getConfig(TOUCH_FOCUS_OVERRIDES_CONFIG_KEY);
+    if (!raw) return;
+    const obj = JSON.parse(raw);
+    if (!obj || typeof obj !== 'object') return;
+    for (const [k, v] of Object.entries(obj)) {
+      const fid = normalizeFixtureId(k);
+      if (!fid) continue;
+      const dmx = Math.max(0, Math.min(255, Math.round(+v)));
+      touchOverrides.focusOverrideByFixture.set(fid, { dmx_value: dmx });
+      touchOverrides.focusOverrideFixtures.add(fid);
+    }
+    const n = touchOverrides.focusOverrideFixtures.size;
+    if (n) console.log(`[TOUCH] Loaded focus overrides for ${n} fixture(s) from config`);
+  } catch (e) {
+    console.warn('[TOUCH] Failed to load focus overrides:', e.message);
+  }
+}
+
+function saveTouchFocusOverrides() {
+  const obj = Object.fromEntries(
+    [...touchOverrides.focusOverrideByFixture.entries()].map(([id, ov]) => [String(id), ov.dmx_value]),
+  );
+  db.setConfig(TOUCH_FOCUS_OVERRIDES_CONFIG_KEY, JSON.stringify(obj));
+}
 
 function loadTouchGroupDimmers() {
   try {
@@ -2937,6 +2971,18 @@ function clearFixtureOverrideTracking(fixtureId) {
   touchOverrides.atmosphereOverrideFixtures.delete(fixtureId);
   touchOverrides.goboOverrideFixtures.delete(fid);
   touchOverrides.goboOverrideFixtures.delete(fixtureId);
+  touchOverrides.goboOverrideByFixture.delete(fid);
+  touchOverrides.goboOverrideByFixture.delete(fixtureId);
+  touchOverrides.focusOverrideFixtures.delete(fid);
+  touchOverrides.focusOverrideFixtures.delete(fixtureId);
+  touchOverrides.focusOverrideByFixture.delete(fid);
+  touchOverrides.focusOverrideByFixture.delete(fixtureId);
+}
+
+function clearAllGoboTouchOverrides() {
+  touchOverrides.activeGoboOverride = null;
+  touchOverrides.goboOverrideFixtures.clear();
+  touchOverrides.goboOverrideByFixture.clear();
 }
 
 /** Drop full-on hold so sequence playback is not blocked. */
@@ -3073,6 +3119,8 @@ app.get('/api/touch/state', (req, res) => {
     companionColorPushMode: touchOverrides.companionColorPushMode,
     activeGoboOverride: touchOverrides.activeGoboOverride,
     goboOverrideFixtures: [...touchOverrides.goboOverrideFixtures],
+    goboOverrideByFixture: Object.fromEntries(touchOverrides.goboOverrideByFixture),
+    focusOverrideByFixture: Object.fromEntries(touchOverrides.focusOverrideByFixture),
     groupDimmers: { ...touchOverrides.groupDimmers },
     seqNoMirrorSpin: _cachedMixerConfig.seqNoMirrorSpin,
   });
@@ -3164,9 +3212,8 @@ app.post('/api/touch/gobo-clear', (req, res) => {
   try {
     midiController.triggerAction('gobo_clear', {}, { mode: 'on', key: 'touch-gobo-clear' });
   } catch (e) {
-    touchOverrides.activeGoboOverride = null;
-    touchOverrides.goboOverrideFixtures.clear();
-    broadcast({ type: 'goboOverride', active: false });
+    clearAllGoboTouchOverrides();
+    broadcast({ type: 'goboOverride', active: false, goboByFixture: {} });
   }
   res.json({ ok: true });
 });
@@ -3174,9 +3221,8 @@ app.post('/api/touch/gobo-clear', (req, res) => {
 app.post('/api/touch/gobo', (req, res) => {
   const { gobo_set_id, fixture_type_id, group_id, fixture_ids, slot_index, dmx_start, dmx_value, slot_label, clear, color } = req.body || {};
   if (clear) {
-    touchOverrides.activeGoboOverride = null;
-    touchOverrides.goboOverrideFixtures.clear();
-    broadcast({ type: 'goboOverride', active: false });
+    clearAllGoboTouchOverrides();
+    broadcast({ type: 'goboOverride', active: false, goboByFixture: {} });
     return res.json({ ok: true, cleared: true });
   }
   const target = {
@@ -3277,6 +3323,67 @@ app.post('/api/touch/mover-position', (req, res) => {
     }
   }
   res.json({ ok: true, fixtureIds: affectedIds });
+});
+
+/** Focus latch for spots (e.g. BEAST / MAC Krypton) — persisted per venue in config. */
+app.post('/api/touch/focus', (req, res) => {
+  const { fixture_ids, value, persist } = req.body || {};
+  if (!Array.isArray(fixture_ids) || !fixture_ids.length) {
+    return res.status(400).json({ error: 'fixture_ids required' });
+  }
+  const dmx = Math.max(0, Math.min(255, Math.round(+value)));
+  const channelUpdates = {};
+  const affectedIds = [];
+  for (const id of fixture_ids) {
+    const fid = normalizeFixtureId(id);
+    const fix = getFixtureChannelMapByIdCached(fid);
+    if (!fix || isFixtureDisabled(fix.id)) continue;
+    const focusCh = fix.channels.find((c) => c.type === 'focus');
+    if (!focusCh) continue;
+    touchOverrides.focusOverrideFixtures.add(fix.id);
+    touchOverrides.focusOverrideByFixture.set(fix.id, { dmx_value: dmx });
+    affectedIds.push(fix.id);
+    const u = fix.universe;
+    if (!channelUpdates[u]) channelUpdates[u] = [];
+    const val = applyInvert(mapValueToRange(dmx, focusCh, 'focus'), focusCh);
+    channelUpdates[u].push({ ch: focusCh.dmx_address, val });
+  }
+  if (affectedIds.length === 0) {
+    return res.status(400).json({ error: 'No matching fixtures with a focus channel' });
+  }
+  if (persist !== false) saveTouchFocusOverrides();
+  if (dmxOutputEnabled) {
+    for (const [u, channels] of Object.entries(channelUpdates)) {
+      artnetServer.setChannels(+u, channels);
+      dmxUsbServer.setChannels(+u, channels);
+    }
+  }
+  broadcast({
+    type: 'focusOverride',
+    active: true,
+    focusByFixture: Object.fromEntries(touchOverrides.focusOverrideByFixture),
+    fixtureIds: affectedIds,
+  });
+  res.json({ ok: true, value: dmx, fixtureIds: affectedIds });
+});
+
+app.post('/api/touch/focus-clear', (req, res) => {
+  const { fixture_ids } = req.body || {};
+  if (Array.isArray(fixture_ids) && fixture_ids.length) {
+    for (const id of fixture_ids) {
+      const fid = normalizeFixtureId(id);
+      touchOverrides.focusOverrideFixtures.delete(fid);
+      touchOverrides.focusOverrideFixtures.delete(id);
+      touchOverrides.focusOverrideByFixture.delete(fid);
+      touchOverrides.focusOverrideByFixture.delete(id);
+    }
+  } else {
+    touchOverrides.focusOverrideFixtures.clear();
+    touchOverrides.focusOverrideByFixture.clear();
+  }
+  saveTouchFocusOverrides();
+  broadcast({ type: 'focusOverride', active: false, focusByFixture: {} });
+  res.json({ ok: true });
 });
 
 // Mirror ball motor spin (Kam Strato / Stratosphere CH motor), computed server-side
@@ -4913,6 +5020,25 @@ function isAnySequencePlaying() {
   return false;
 }
 
+/** One immediate sequence tick per playing deck (e.g. after live color override). */
+function nudgeActiveSequenceFrames() {
+  for (const deck of getPlayingSequenceDecks()) {
+    const ds = activeSequences[deck];
+    if (!ds) continue;
+    const t = ds.currentTimeMs ?? state.decks[deck]?.time ?? 0;
+    processSequenceAtTime(deck, t);
+  }
+}
+
+function refreshManualColorAfterSequencePause() {
+  if (isAnySequencePlaying()) return;
+  try {
+    midiController.reapplyActiveColorOverrideToDmx();
+  } catch (e) {
+    console.warn('[SEQ] Could not reapply color override after pause:', e.message);
+  }
+}
+
 // ─── Sequence Playback Engine ───────────────────────────────────────────────
 
 const activeSequences = {};  // { deckNum: { sequence, lastTimeMs, playing, ... } }
@@ -5280,6 +5406,7 @@ function stopSequenceOutputOnDeck(deck, { blackoutIfAlone = true } = {}) {
     blackoutDeckFixtures(deck);
     _seqMixHold.deck = null;
     sequenceOutputOwnerLatch = null;
+    refreshManualColorAfterSequencePause();
   }
   broadcast({ type: 'seq_playing', deck, playing: false });
 }
@@ -5594,6 +5721,7 @@ function pauseAllSequences() {
       console.log(`[SEQ] Paused deck ${deck} (stop_all_effects)`);
     }
   }
+  refreshManualColorAfterSequencePause();
 }
 
 /**
@@ -5730,6 +5858,7 @@ function handleSequenceCommand(ws, msg) {
         }
         stopPlaybackTimer(deck);
         blackoutDeckFixtures(deck);
+        refreshManualColorAfterSequencePause();
         broadcast({ type: 'seq_playing', deck, playing: false });
       }
       break;
@@ -5841,6 +5970,13 @@ function mapValueToRange(value, channel, rangeType) {
   if (!channel.ranges || channel.ranges.length === 0) return value;
   if (rangeType === 'strobe' && hasShutterStrobeChannel(channel)) {
     return mapShutterStrobeValue(value, channel);
+  }
+  // Color/gobo wheels: sequence & scene values are usually absolute DMX slot positions
+  // (from color_wheel_map / gobo_wheel_map), not 0–255 logical. If already inside a
+  // defined range, pass through — avoid mapping e.g. 184 → ~7 via the first slot range.
+  if (rangeType === 'color_wheel' || rangeType === 'gobo') {
+    const v = Math.round(value);
+    if (channel.ranges.some((r) => v >= r.min && v <= r.max)) return v;
   }
   const range = channel.ranges.find(r => r.type === rangeType);
   if (!range) return value;
@@ -6168,6 +6304,7 @@ function processSequenceAtTime(deckNum, timeMs, opts = {}) {
     const hasColorOverride = touchOverrides.colorOverrideFixtures.has(fixtureId);
     const hasMovementOverride = touchOverrides.movementOverrideFixtures.has(fixtureId);
     const hasGoboOverride = touchOverrides.goboOverrideFixtures.has(fixtureId);
+    const hasFocusOverride = touchOverrides.focusOverrideFixtures.has(fixtureId);
     const hasSmokeOverride = touchOverrides.smokeOverrideFixtures.has(fixtureId);
 
     // Find the fixture in pre-fetched channel map (cached per tick)
@@ -6185,6 +6322,7 @@ function processSequenceAtTime(deckNum, timeMs, opts = {}) {
       if (hasColorOverride && COLOR_CHANNELS.has(ch.type)) continue;
       if (hasMovementOverride && PAN_TILT.has(ch.type)) continue;
       if (hasGoboOverride && ch.type === 'gobo') continue;
+      if (hasFocusOverride && ch.type === 'focus') continue;
       if (hasSmokeOverride && ch.type === 'smoke') continue;
       // Atmosphere (fire/flame) is manual-only — never driven by sequences
       if (ch.type === 'atmosphere') continue;
@@ -6267,7 +6405,7 @@ function processSequenceAtTime(deckNum, timeMs, opts = {}) {
             const colorProgress = (timeMs - colorCue.start_ms) / colorCue.duration_ms;
             // Interpolate color-track values at current time
             effectBaseVals = { ...channelVals };
-            for (const cType of ['red', 'green', 'blue', 'white', 'dimmer']) {
+            for (const cType of ['red', 'green', 'blue', 'white', 'dimmer', 'color_wheel', 'gobo']) {
               const sv = colorChVals[cType];
               if (sv === undefined) continue;
               if (colorEndVals && colorEndVals[cType] !== undefined) {
@@ -6316,7 +6454,9 @@ function processSequenceAtTime(deckNum, timeMs, opts = {}) {
           }
           if (fixPositions.length > 0) {
             const totalSteps = fixPositions.length;
-            const stepProgress = (progress * totalSteps) % totalSteps;
+            const seqBpmForMove = Math.max(70, Math.min(185, seq.bpm || 120));
+            const moveSweepScale = seqBpmForMove / 120;
+            const stepProgress = (progress * totalSteps * moveSweepScale) % totalSteps;
             const stepIdx = Math.floor(stepProgress);
             const linearFrac = stepProgress - stepIdx;
             // Smoothstep easing: decelerate into positions, accelerate out
@@ -6421,7 +6561,7 @@ function processSequenceAtTime(deckNum, timeMs, opts = {}) {
           const colorEndVals = colorCue.end_channel_values;
           const colorProgress = (timeMs - colorCue.start_ms) / colorCue.duration_ms;
           effectBaseVals = { ...rigChannelVals };
-          for (const cType of ['red', 'green', 'blue', 'white', 'dimmer']) {
+          for (const cType of ['red', 'green', 'blue', 'white', 'dimmer', 'color_wheel', 'gobo']) {
             const sv = colorChVals[cType];
             if (sv === undefined) continue;
             if (colorEndVals && colorEndVals[cType] !== undefined) {
@@ -6486,6 +6626,7 @@ function processSequenceAtTime(deckNum, timeMs, opts = {}) {
   ensureShutterOpenInUpdates(channelUpdates, allFixtures, { activeStrobeFixtureIds, applyInvertFn: applyInvert });
   applyActiveColorOverrideToUpdates(channelUpdates, fixturesWithFx);
   applyActiveGoboOverrideToUpdates(channelUpdates);
+  applyActiveFocusOverrideToUpdates(channelUpdates);
   for (const [u, chMap] of Object.entries(channelUpdates)) {
     const channels = Object.entries(chMap).map(([ch, val]) => ({ ch: +ch, val }));
     if (channels.length > 0) {
@@ -6536,23 +6677,45 @@ function applyTouchColorToFixture(channelUpdates, fix, { red = 0, green = 0, blu
       let val = applyGroupDimmerToDimmerValue(applyMasterDimmer(255, ch.type), fix);
       val = mapValueToRange(Math.max(0, Math.min(255, Math.round(val))), ch, ch.type);
       channelUpdates[u][ch.dmx_address] = applyInvert(val, ch);
-    } else if (hasShutterStrobeChannel(ch)) {
-      channelUpdates[u][ch.dmx_address] = applyInvert(getShutterOpenDmxValue(ch), ch);
     }
+  }
+  const shutterCh = findFixtureShutterChannel(fix.channels);
+  if (shutterCh) {
+    channelUpdates[u][shutterCh.dmx_address] = applyInvert(shutterOpenDmxForChannel(shutterCh), shutterCh);
+  }
+}
+
+/** Apply latched focus override onto sequence output (per-fixture focus channel). */
+function applyActiveFocusOverrideToUpdates(channelUpdates) {
+  if (!touchOverrides.focusOverrideFixtures?.size) return;
+  const fixtures = getFixtureChannelMapCached();
+  for (const fix of fixtures) {
+    if (!touchOverrides.focusOverrideFixtures.has(fix.id)) continue;
+    if (isFixtureDisabled(fix.id)) continue;
+    const ov = touchOverrides.focusOverrideByFixture.get(fix.id)
+      || touchOverrides.focusOverrideByFixture.get(Number(fix.id));
+    if (ov?.dmx_value == null) continue;
+    const focusCh = fix.channels.find((c) => c.type === 'focus');
+    if (!focusCh) continue;
+    const u = fix.universe;
+    if (!channelUpdates[u]) channelUpdates[u] = {};
+    let val = mapValueToRange(Math.max(0, Math.min(255, Math.round(ov.dmx_value))), focusCh, 'focus');
+    channelUpdates[u][focusCh.dmx_address] = applyInvert(val, focusCh);
   }
 }
 
 /** Apply latched gobo override onto sequence output (per-fixture gobo channel). */
 function applyActiveGoboOverrideToUpdates(channelUpdates) {
-  const ov = touchOverrides.activeGoboOverride;
-  if (!ov || ov.dmx_value == null) return;
+  if (!touchOverrides.goboOverrideFixtures?.size) return;
   const fixtures = getFixtureChannelMapCached();
-  const bundledColor = ov.color && (ov.color.red || ov.color.green || ov.color.blue || ov.color.white)
-    ? ov.color
-    : null;
+  const fallback = touchOverrides.activeGoboOverride;
   for (const fix of fixtures) {
     if (!touchOverrides.goboOverrideFixtures.has(fix.id)) continue;
     if (isFixtureDisabled(fix.id)) continue;
+    let ov = touchOverrides.goboOverrideByFixture.get(fix.id)
+      || touchOverrides.goboOverrideByFixture.get(Number(fix.id));
+    if (!ov && fallback?.dmx_value != null) ov = fallback;
+    if (!ov || ov.dmx_value == null) continue;
     const goboCh = fix.channels.find((c) => c.type === 'gobo');
     if (goboCh) {
       const u = fix.universe;
@@ -6560,6 +6723,9 @@ function applyActiveGoboOverrideToUpdates(channelUpdates) {
       let val = mapValueToRange(Math.max(0, Math.min(255, Math.round(ov.dmx_value))), goboCh, 'gobo');
       channelUpdates[u][goboCh.dmx_address] = applyInvert(val, goboCh);
     }
+    const bundledColor = ov.color && (ov.color.red || ov.color.green || ov.color.blue || ov.color.white)
+      ? ov.color
+      : null;
     if (bundledColor) applyTouchColorToFixture(channelUpdates, fix, bundledColor);
   }
 }
@@ -6604,9 +6770,11 @@ function applyActiveColorOverrideToUpdates(channelUpdates, fixturesWithFx) {
         let val = applyGroupDimmerToDimmerValue(applyMasterDimmer(255, ch.type), fix);
         val = mapValueToRange(Math.max(0, Math.min(255, Math.round(val))), ch, ch.type);
         channelUpdates[u][ch.dmx_address] = applyInvert(val, ch);
-      } else if (hasShutterStrobeChannel(ch)) {
-        channelUpdates[u][ch.dmx_address] = applyInvert(getShutterOpenDmxValue(ch), ch);
       }
+    }
+    const shutterCh = findFixtureShutterChannel(fix.channels);
+    if (shutterCh) {
+      channelUpdates[u][shutterCh.dmx_address] = applyInvert(shutterOpenDmxForChannel(shutterCh), shutterCh);
     }
   }
 }
@@ -7361,6 +7529,7 @@ async function hubStartupAfterListen() {
     });
 
     loadTouchGroupDimmers();
+    loadTouchFocusOverrides();
     refreshMixerConfig();
     applyStartupDmxSetting();
 
@@ -7416,6 +7585,7 @@ async function hubStartupAfterListen() {
   applyTouchDimmerChain,
   applyInvert,
   pauseAllSequences,
+  nudgeActiveSequenceFrames,
   getFixtureChannelMapCached,
   getFixtureChannelMapByIdMap: () => {
     if (!_cachedFixtureChannelMapById) getFixtureChannelMapCached();

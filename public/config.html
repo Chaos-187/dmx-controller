@@ -777,45 +777,62 @@
     <div class="config-sub-page" id="cfgpage-movers">
       <div class="config-section">
         <h3><span class="section-icon">&#10146;</span> Mover Presets</h3>
-        <p class="config-desc">Create position presets for moving head fixtures. Select each fixture and set pan/tilt with the XY pad or arrow keys (Shift for fine steps). Click a saved preset to edit it.</p>
+        <p class="config-desc mover-config-desc">Active tab = XY pad. Ctrl+click tabs to multi-select. Save stores <em>selected</em> fixtures only.</p>
         <div class="mover-editor-layout">
-          <div>
-            <div class="form-group">
-              <label>Fixtures <span style="font-size:10px;color:var(--text-dim)">(click to set position)</span></label>
-              <div id="moverFixtureTabs"></div>
-            </div>
-            <div class="xy-pad-container">
-              <div class="mover-xy-pad" id="moverXYPad" tabindex="0" title="Drag to set position. Arrow keys: pan/tilt (Shift = 1 step)">
-                <div class="xy-grid"></div>
-                <div id="xyCrossH"></div>
-                <div id="xyCrossV"></div>
-                <div id="xyDot"></div>
+          <div class="mover-editor-pane">
+            <div class="mover-editor-compact">
+              <div class="mover-editor-fixtures form-group">
+                <label>Fixtures · pad edits <strong id="moverActiveFixtureName">—</strong></label>
+                <div class="mover-fixture-toolbar">
+                  <button type="button" class="btn btn-secondary btn-sm" id="btnMoverSelectAll">All</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btnMoverSelectNone">None</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btnMoverCopyToSelected" title="Copy active pan/tilt to other selected">Copy →</button>
+                  <select id="moverQuickAim" class="mover-quick-aim-select" title="Quick aim active fixture">
+                    <option value="128,128">Centre</option>
+                    <option value="128,0">Up</option>
+                    <option value="128,255">Down</option>
+                    <option value="128,210">Dance floor</option>
+                    <option value="0,128">Left</option>
+                    <option value="255,128">Right</option>
+                  </select>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btnMoverApplySystemPos">Aim</button>
+                </div>
+                <div class="mover-fixture-tabs" id="moverFixtureTabs"></div>
               </div>
-              <div class="xy-pad-values">
-                <span>Pan: <span id="xyPanVal">128</span></span>
-                <span>Tilt: <span id="xyTiltVal">128</span></span>
+              <div class="mover-editor-fields">
+                <div class="form-row mover-pan-tilt-row">
+                  <div class="form-group"><label>Pan</label><input type="number" id="moverPanInput" min="0" max="255" value="128"></div>
+                  <div class="form-group"><label>Tilt</label><input type="number" id="moverTiltInput" min="0" max="255" value="128"></div>
+                </div>
+                <div class="mover-save-row">
+                  <input type="text" id="moverPresetName" placeholder="Preset name">
+                  <input type="hidden" id="moverPresetEditId" value="">
+                  <label class="mover-exclude-seq-label" title="Exclude from auto-generated sequences">
+                    <input type="checkbox" id="moverExcludeFromSequence" style="accent-color:var(--accent)"> No seq
+                  </label>
+                  <button class="btn btn-primary btn-sm" id="btnSaveMoverPreset">Save</button>
+                  <button class="btn btn-secondary btn-sm" id="btnTestMoverPos">Test</button>
+                  <button class="btn btn-secondary btn-sm" id="btnCancelMoverEdit" style="display:none">Cancel</button>
+                </div>
               </div>
-            </div>
-            <div class="form-row" style="margin-top:10px">
-              <div class="form-group" style="flex:1"><label>Pan (0–255)</label><input type="number" id="moverPanInput" min="0" max="255" value="128"></div>
-              <div class="form-group" style="flex:1"><label>Tilt (0–255)</label><input type="number" id="moverTiltInput" min="0" max="255" value="128"></div>
-            </div>
-            <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;align-items:center">
-              <input type="text" id="moverPresetName" placeholder="Preset name" style="flex:1;min-width:120px">
-              <input type="hidden" id="moverPresetEditId" value="">
-              <label class="mover-exclude-seq-label" title="Auto-generated sequences will not pick this preset">
-                <input type="checkbox" id="moverExcludeFromSequence" style="accent-color:var(--accent)">
-                Exclude from sequences
-              </label>
-              <button class="btn btn-primary btn-sm" id="btnSaveMoverPreset">Save Preset</button>
-              <button class="btn btn-secondary btn-sm" id="btnTestMoverPos">Test All</button>
-              <button class="btn btn-secondary btn-sm" id="btnCancelMoverEdit" style="display:none">Cancel</button>
+              <div class="mover-editor-pad-stack xy-pad-container">
+                <div class="mover-xy-pad" id="moverXYPad" tabindex="0" title="Drag — arrow keys pan/tilt (Shift = 1)">
+                  <div class="xy-grid"></div>
+                  <div id="xyCrossH"></div>
+                  <div id="xyCrossV"></div>
+                  <div id="xyDot"></div>
+                </div>
+                <div class="xy-pad-values">
+                  <span>P <span id="xyPanVal">128</span></span>
+                  <span>T <span id="xyTiltVal">128</span></span>
+                </div>
+              </div>
             </div>
           </div>
-          <div>
-            <h4 style="font-size:12px;color:var(--text-dim);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px">Saved Presets</h4>
-            <div id="moverPresetList"><span style="font-size:11px;color:var(--text-dim)">No presets saved yet.</span></div>
-          </div>
+          <aside class="mover-preset-aside">
+            <h4 class="mover-preset-aside-title">Saved presets</h4>
+            <div id="moverPresetList" class="mover-preset-list-scroll"><span style="font-size:11px;color:var(--text-dim)">No presets saved yet.</span></div>
+          </aside>
         </div>
       </div>
     </div>

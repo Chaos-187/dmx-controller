@@ -3891,7 +3891,31 @@ let moverPresets = [];
 let moverFixtures = [];
 let moverPositions = {};
 let moverSelectedFixture = null;
+/** @type {Set<number>} fixtures highlighted for bulk copy / multi setup */
+let moverMultiSelected = new Set();
 let moverEditingPresetId = null;
+
+function ensureMoverMultiSelection() {
+  if (moverMultiSelected.size === 0 && moverFixtures.length > 0) {
+    for (const f of moverFixtures) moverMultiSelected.add(f.id);
+  }
+}
+
+function copyMoverActiveToSelected() {
+  if (!moverSelectedFixture) return;
+  const src = moverPositions[moverSelectedFixture] || { pan: 128, tilt: 128 };
+  let n = 0;
+  for (const id of moverMultiSelected) {
+    if (id === moverSelectedFixture) continue;
+    moverPositions[id] = { pan: src.pan, tilt: src.tilt };
+    n += 1;
+  }
+  if (n === 0) {
+    alert('Select at least one other fixture (Ctrl+click tabs), or use Select all.');
+    return;
+  }
+  renderMoverFixtureTabs();
+}
 
 async function loadMoverConfig() {
   try { moverPresets = await fetch('/api/mover-presets').then(r => r.json()); } catch { moverPresets = []; }
@@ -3902,10 +3926,11 @@ async function loadMoverConfig() {
       f.channels.some(ch => ch.type === 'pan' || ch.type === 'tilt' || ch.type === 'pan_fine' || ch.type === 'tilt_fine')
     );
   } catch { moverFixtures = []; }
-  if (Object.keys(moverPositions).length === 0) {
-    for (const f of moverFixtures) moverPositions[f.id] = { pan: 128, tilt: 128 };
+  for (const f of moverFixtures) {
+    if (!moverPositions[f.id]) moverPositions[f.id] = { pan: 128, tilt: 128 };
   }
   if (!moverSelectedFixture && moverFixtures.length > 0) moverSelectedFixture = moverFixtures[0].id;
+  ensureMoverMultiSelection();
   renderMoverFixtureTabs();
   renderMoverPresetList();
   syncXYPadToFixture();
@@ -4031,6 +4056,26 @@ document.getElementById('moverTiltInput').addEventListener('change', () => {
   updateXYPad(pos.pan, +document.getElementById('moverTiltInput').value);
 });
 
+function updateMoverActiveFixtureHint() {
+  const nameEl = document.getElementById('moverActiveFixtureName');
+  if (!nameEl) return;
+  const fix = moverFixtures.find((f) => f.id === moverSelectedFixture);
+  nameEl.textContent = fix ? fix.name : '—';
+}
+
+function moverPresetPositionsSummary(p) {
+  const positions = p.positions || [];
+  if (!positions.length) return '';
+  const same = positions.every((pos) => pos.pan === positions[0].pan && pos.tilt === positions[0].tilt);
+  if (same && positions.length > 1) {
+    return positions.length + ' fixtures @ ' + positions[0].pan + '/' + positions[0].tilt;
+  }
+  const fix = moverFixtures.find((f) => f.id === positions[0].fixture_id);
+  const name = fix ? fix.name : '#' + positions[0].fixture_id;
+  const extra = positions.length > 1 ? ' · +' + (positions.length - 1) + ' more' : '';
+  return name + ' ' + positions[0].pan + '/' + positions[0].tilt + extra;
+}
+
 function renderMoverFixtureTabs() {
   const container = document.getElementById('moverFixtureTabs');
   container.innerHTML = '';
@@ -4042,18 +4087,32 @@ function renderMoverFixtureTabs() {
     const tab = document.createElement('div');
     const pos = moverPositions[fix.id];
     const hasPos = pos && (pos.pan !== 128 || pos.tilt !== 128);
-    tab.className = 'mover-fix-tab' + (moverSelectedFixture === fix.id ? ' active' : '') + (hasPos ? ' has-pos' : '');
+    const isSelected = moverMultiSelected.has(fix.id);
+    tab.className = 'mover-fix-tab'
+      + (moverSelectedFixture === fix.id ? ' active' : '')
+      + (isSelected ? ' selected' : '')
+      + (hasPos ? ' has-pos' : '');
     tab.innerHTML = `
       <span class="fix-tab-check">\u2713</span>
       <span class="fix-tab-name">${esc(fix.name)}</span>
       <span class="fix-tab-pos">${pos ? pos.pan + '/' + pos.tilt : '\u2014'}</span>`;
-    tab.addEventListener('click', () => {
-      moverSelectedFixture = fix.id;
-      syncXYPadToFixture();
+    tab.addEventListener('click', (e) => {
+      if (e.ctrlKey || e.metaKey) {
+        if (moverMultiSelected.has(fix.id)) {
+          if (moverMultiSelected.size > 1) moverMultiSelected.delete(fix.id);
+        } else {
+          moverMultiSelected.add(fix.id);
+        }
+      } else {
+        moverSelectedFixture = fix.id;
+        if (!moverMultiSelected.has(fix.id)) moverMultiSelected.add(fix.id);
+        syncXYPadToFixture();
+      }
       renderMoverFixtureTabs();
     });
     container.appendChild(tab);
   }
+  updateMoverActiveFixtureHint();
 }
 
 function sendMoverTestPositions(positions) {
@@ -4075,8 +4134,31 @@ function sendMoverTestPositions(positions) {
 }
 
 function getPositionsArray() {
-  return Object.entries(moverPositions).map(([fid, pos]) => ({ fixture_id: +fid, pan: pos.pan, tilt: pos.tilt }));
+  const ids = moverMultiSelected.size > 0
+    ? [...moverMultiSelected]
+    : moverFixtures.map((f) => f.id);
+  return ids.map((fid) => {
+    const pos = moverPositions[fid] || { pan: 128, tilt: 128 };
+    return { fixture_id: +fid, pan: pos.pan, tilt: pos.tilt };
+  });
 }
+
+document.getElementById('btnMoverSelectAll')?.addEventListener('click', () => {
+  moverMultiSelected = new Set(moverFixtures.map((f) => f.id));
+  renderMoverFixtureTabs();
+});
+document.getElementById('btnMoverSelectNone')?.addEventListener('click', () => {
+  if (moverSelectedFixture != null) moverMultiSelected = new Set([moverSelectedFixture]);
+  else moverMultiSelected = new Set();
+  renderMoverFixtureTabs();
+});
+document.getElementById('btnMoverCopyToSelected')?.addEventListener('click', () => copyMoverActiveToSelected());
+document.getElementById('btnMoverApplySystemPos')?.addEventListener('click', () => {
+  const sel = document.getElementById('moverQuickAim');
+  if (!sel || !moverSelectedFixture) return;
+  const [pan, tilt] = sel.value.split(',').map((n) => +n);
+  updateXYPad(pan, tilt);
+});
 
 document.getElementById('btnTestMoverPos').addEventListener('click', () => {
   sendMoverTestPositions(getPositionsArray());
@@ -4112,7 +4194,10 @@ function resetMoverForm() {
   document.getElementById('btnSaveMoverPreset').textContent = 'Save Preset';
   moverEditingPresetId = null;
   for (const f of moverFixtures) moverPositions[f.id] = { pan: 128, tilt: 128 };
-  if (moverFixtures.length > 0) moverSelectedFixture = moverFixtures[0].id;
+  if (moverFixtures.length > 0) {
+    moverSelectedFixture = moverFixtures[0].id;
+    moverMultiSelected = new Set(moverFixtures.map((f) => f.id));
+  }
   syncXYPadToFixture();
   renderMoverFixtureTabs();
   renderMoverPresetList();
@@ -4129,7 +4214,11 @@ function editMoverPreset(id) {
   document.getElementById('btnCancelMoverEdit').style.display = '';
   for (const f of moverFixtures) moverPositions[f.id] = { pan: 128, tilt: 128 };
   for (const pos of preset.positions) moverPositions[pos.fixture_id] = { pan: pos.pan, tilt: pos.tilt };
-  if (moverFixtures.length > 0) moverSelectedFixture = moverFixtures[0].id;
+  if (moverFixtures.length > 0) {
+    moverSelectedFixture = moverFixtures[0].id;
+    const withPos = new Set((preset.positions || []).map((p) => p.fixture_id));
+    moverMultiSelected = withPos.size ? withPos : new Set(moverFixtures.map((f) => f.id));
+  }
   syncXYPadToFixture();
   renderMoverFixtureTabs();
   sendMoverTestPositions(preset.positions || []);
@@ -4157,23 +4246,23 @@ function renderMoverPresetList() {
   for (const p of moverPresets) {
     const card = document.createElement('div');
     card.className = 'mover-preset-card' + (moverEditingPresetId === p.id ? ' active' : '');
-    const posCount = p.positions ? p.positions.length : 0;
-    const posDetail = (p.positions || []).map(pos => {
-      const fix = moverFixtures.find(f => f.id === pos.fixture_id);
-      return fix ? `${fix.name}: ${pos.pan}/${pos.tilt}` : `#${pos.fixture_id}: ${pos.pan}/${pos.tilt}`;
-    }).join(' \u00B7 ');
+    const posRows = (p.positions || []).map((pos) => {
+      const fix = moverFixtures.find((f) => f.id === pos.fixture_id);
+      const label = fix ? esc(fix.name) : '#' + pos.fixture_id;
+      return '<div class="mp-fix-row"><span class="mp-fix-name">' + label + '</span>'
+        + '<span class="mp-fix-val">' + pos.pan + '/' + pos.tilt + '</span></div>';
+    }).join('');
     const systemBadge = p.is_system ? '<span style="font-size:9px;background:var(--cyan);color:#000;padding:1px 5px;border-radius:3px;margin-left:6px">SYSTEM</span>' : '';
     const seqBadge = p.exclude_from_sequence ? '<span class="mp-no-seq-badge" title="Excluded from auto-generated sequences">NO SEQ</span>' : '';
     const deleteBtn = p.is_system ? '' : `<button type="button" class="mp-delete" title="Delete">&times;</button>`;
+    const summary = esc(moverPresetPositionsSummary(p));
     card.innerHTML = `
       <div class="mover-preset-card-header">
         <span class="mover-preset-card-name">${p.icon ? p.icon + ' ' : ''}${esc(p.name)}${systemBadge}${seqBadge}</span>
         <span class="mover-preset-card-actions">${deleteBtn}</span>
       </div>
-      <div class="mover-preset-card-meta">
-        <span>${posCount} fixture(s)</span>
-        <span style="font-size:9px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:200px" title="${esc(posDetail)}">${esc(posDetail)}</span>
-      </div>`;
+      ${summary ? '<div class="mover-preset-summary" title="' + summary + '">' + summary + '</div>' : ''}
+      ${posRows ? '<div class="mover-preset-positions">' + posRows + '</div>' : ''}`;
     card.addEventListener('click', (e) => {
       if (e.target.closest('.mp-delete') || e.target.closest('label') || e.target.closest('input')) return;
       editMoverPreset(p.id);

@@ -370,6 +370,36 @@ input[type="range"]::-webkit-slider-thumb {
 }
 .chip:active { transform: translateY(1px) scale(.96); box-shadow: var(--btn-press); }
 
+.chip.gobo-fixture-chip {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  min-height: 52px;
+  padding: 8px 16px;
+  max-width: 100%;
+}
+.gobo-fixture-name { line-height: 1.2; }
+.chip.gobo-fixture-assigned:not(.active) {
+  border-color: rgba(74, 222, 128, .4);
+  box-shadow: var(--btn-raise), inset 0 0 0 1px rgba(74, 222, 128, .12);
+}
+.gobo-fixture-assigned-label {
+  display: block;
+  font-size: 10px;
+  font-weight: 600;
+  color: #86efac;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.25;
+}
+.gobo-fixture-assigned-label.gobo-fixture-none {
+  color: var(--muted);
+  font-weight: 500;
+}
+.gobo-slot-btn.gobo-slot-disabled { opacity: .55; }
+
 /* ══════ Quick Actions grid ══════ */
 .actions-grid {
   display: grid; gap: 6px;

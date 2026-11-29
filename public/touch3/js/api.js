@@ -62,10 +62,22 @@ async function fetchAllData() {
         S.groupDimmer[+gid] = val;
       }
     }
-    if (touchState.activeGoboOverride?.label || touchState.activeGoboOverride?.slot_label) {
-      S.activeGoboLabel = touchState.activeGoboOverride.label || touchState.activeGoboOverride.slot_label;
+    if (touchState.goboOverrideByFixture && typeof touchState.goboOverrideByFixture === 'object') {
+      S.goboOverrideByFixture = touchState.goboOverrideByFixture;
     }
+    if (touchState.focusOverrideByFixture && typeof touchState.focusOverrideByFixture === 'object') {
+      S.focusOverrideByFixture = touchState.focusOverrideByFixture;
+    }
+    syncGoboButtonLabelFromOverrides();
   }
+}
+
+function syncGoboButtonLabelFromOverrides() {
+  const ovs = Object.values(S.goboOverrideByFixture || {});
+  const labels = [...new Set(ovs.map((o) => o.label || o.slot_label).filter(Boolean))];
+  if (labels.length === 1) S.activeGoboLabel = labels[0];
+  else if (labels.length > 1) S.activeGoboLabel = 'Mixed (' + labels.length + ')';
+  else S.activeGoboLabel = null;
 }
 
 /* ── WebSocket ── */
@@ -125,11 +137,21 @@ function connectWebSocket() {
         if (msg.group_id !== undefined) { S.groupDimmer[msg.group_id] = msg.value; UI.syncGroupDimmers(); }
         break;
       case 'goboOverride':
-        if (msg.active && msg.override) {
-          S.activeGoboLabel = msg.override.label || msg.override.slot_label || null;
-        } else {
-          S.activeGoboLabel = null;
+        if (msg.goboByFixture && typeof msg.goboByFixture === 'object') {
+          S.goboOverrideByFixture = msg.goboByFixture;
+        } else if (!msg.active) {
+          S.goboOverrideByFixture = {};
         }
+        syncGoboButtonLabelFromOverrides();
+        UI.renderGobos();
+        break;
+      case 'focusOverride':
+        if (msg.focusByFixture && typeof msg.focusByFixture === 'object') {
+          S.focusOverrideByFixture = msg.focusByFixture;
+        } else if (!msg.active) {
+          S.focusOverrideByFixture = {};
+        }
+        UI.renderMovers();
         UI.renderGobos();
         break;
       case 'scene_activated':

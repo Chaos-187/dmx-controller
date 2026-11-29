@@ -1897,6 +1897,7 @@ module.exports = {
   mapShutterStrobeValue,
   ensureShutterOpenInUpdates,
   findFixtureShutterChannel,
+  shutterOpenDmxForChannel,
   moverAbsoluteAxisDmx,
   mirrorMotorDmx,
 };

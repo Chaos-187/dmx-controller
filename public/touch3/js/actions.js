@@ -142,6 +142,15 @@ Actions.clearMovementOverride = function (fixtureIds) {
   return post('/api/touch/movement-override', { fixtureIds, active: false });
 };
 
+Actions.setFocusOverride = function (fixtureIds, value) {
+  return post('/api/touch/focus', { fixture_ids: fixtureIds, value: Math.round(value), persist: true });
+};
+
+Actions.clearFocusOverride = function (fixtureIds) {
+  const body = fixtureIds && fixtureIds.length ? { fixture_ids: fixtureIds } : {};
+  return post('/api/touch/focus-clear', body);
+};
+
 function _goboColorPayload() {
   if (!S.goboApplyColor || S.selectedColor == null) return undefined;
   const c = COLORS[S.selectedColor];
@@ -180,12 +189,51 @@ function _resolveGoboApplyColor(entry, slotIndex) {
   return _goboSlotColor(entry, slotIndex) || _goboColorPayload();
 }
 
+function _fixtureOnGoboCatalogEntry(f, entry) {
+  if (!entry || !f) return false;
+  if (Array.isArray(entry.fixture_ids) && entry.fixture_ids.some((id) => id === f.id || id === Number(f.id))) {
+    return (f.channels || []).some((c) => c.type === 'gobo');
+  }
+  if (entry.gobo_set_id != null && f.resolved_gobo_set_id === +entry.gobo_set_id) {
+    return (f.channels || []).some((c) => c.type === 'gobo');
+  }
+  if (entry.fixture_type_id != null && f.fixture_type_id === +entry.fixture_type_id) {
+    return (f.channels || []).some((c) => c.type === 'gobo');
+  }
+  return false;
+}
+
+/** Resolve many-to-many gobo targets from Gobos modal selection (not Colors tab). */
+function _goboTouchTargetFields(entry) {
+  const hasGroups = S.goboTargetGroupIds && S.goboTargetGroupIds.size > 0;
+  const focusId = S.goboFocusFixtureId != null ? Number(S.goboFocusFixtureId) : null;
+  const base = {};
+  if (entry?.gobo_set_id != null) base.gobo_set_id = entry.gobo_set_id;
+  else if (entry?.fixture_type_id != null) base.fixture_type_id = entry.fixture_type_id;
+
+  if (!hasGroups && focusId == null) return { ...base, fixture_ids: [] };
+
+  const wheelIds = new Set((entry?.fixture_ids || []).map((id) => Number(id)));
+  const resolved = new Set();
+  if (focusId != null && wheelIds.has(focusId)) resolved.add(focusId);
+  if (hasGroups) {
+    for (const f of getEnabledFixtures(S.fixtures || [])) {
+      if (!wheelIds.has(Number(f.id))) continue;
+      const inGroup = (f.group_ids || []).some((gid) => S.goboTargetGroupIds.has(gid));
+      if (inGroup) resolved.add(Number(f.id));
+    }
+  }
+  if (resolved.size === 0) return { ...base, fixture_ids: [] };
+  return { ...base, fixture_ids: [...resolved] };
+}
+
 Actions.applyGobo = function (goboSetId, slotIndex) {
+  const entry = (S.goboCatalog || []).find((e) => e.gobo_set_id === +goboSetId);
   const body = {
-    gobo_set_id: goboSetId,
     slot_index: slotIndex,
-    group_id: S.selectedGroup || undefined,
+    ..._goboTouchTargetFields(entry || { gobo_set_id: goboSetId }),
   };
+  if (!body.gobo_set_id) body.gobo_set_id = goboSetId;
   const color = _goboColorPayload();
   if (color) body.color = color;
   return post('/api/touch/gobo', body);
@@ -193,9 +241,11 @@ Actions.applyGobo = function (goboSetId, slotIndex) {
 
 Actions.applyGoboCatalogEntry = function (entry, slotIndex) {
   if (!entry) return;
+  const target = _goboTouchTargetFields(entry);
+  if (Array.isArray(target.fixture_ids) && target.fixture_ids.length === 0) return;
   const base = {
     slot_index: slotIndex,
-    group_id: S.selectedGroup || undefined,
+    ...target,
   };
   const color = _resolveGoboApplyColor(entry, slotIndex);
   if (color) base.color = color;

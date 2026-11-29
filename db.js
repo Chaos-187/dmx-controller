@@ -875,6 +875,7 @@ function init() {
 
   // Seed default mover presets from hardcoded positions if table is empty
   seedDefaultMoverPresets();
+  ensureSystemMoverPresets();
 
   // Migration: add 60W Spot Moving Head if not present
   const has60wSpot = db.prepare("SELECT COUNT(*) as c FROM fixture_types WHERE name = 'Generic 60W Spot Moving Head'").get().c;
@@ -4486,35 +4487,71 @@ const SYSTEM_MOVER_PRESETS = [
   { name: 'Top Right', icon: '↗', pan: 255, tilt: 0 },
   { name: 'Bot Left',  icon: '↙', pan: 0,   tilt: 255 },
   { name: 'Bot Right', icon: '↘', pan: 255, tilt: 255 },
+  { name: 'Dance Floor', icon: '⬛', pan: 128, tilt: 210 },
 ];
 
-function seedDefaultMoverPresets() {
-  // Check if system presets exist (migration-safe)
-  const sysCount = db.prepare('SELECT COUNT(*) as c FROM mover_presets WHERE is_system = 1').get().c;
-  if (sysCount >= SYSTEM_MOVER_PRESETS.length) return; // already seeded
-
-  // Get all mover fixtures (those with pan + tilt channels)
+function ensureSystemMoverPresets() {
   const fixtures = getFixtures();
   const movers = fixtures.filter(f =>
     f.channels.some(ch => ch.type === 'pan') &&
     f.channels.some(ch => ch.type === 'tilt')
   );
-
-  // Seed system presets even with no movers — positions will be empty until fixtures are added
+  let sortOrder = db.prepare('SELECT COALESCE(MAX(sort_order), -1) as m FROM mover_presets WHERE is_system = 1').get().m;
   const ins = db.prepare('INSERT INTO mover_presets (name, positions, sort_order, is_system, icon) VALUES (?, ?, ?, 1, ?)');
-  const seed = db.transaction(() => {
-    // Remove any old system presets to avoid duplicates during migration
-    db.prepare('DELETE FROM mover_presets WHERE is_system = 1').run();
-    for (let i = 0; i < SYSTEM_MOVER_PRESETS.length; i++) {
-      const pos = SYSTEM_MOVER_PRESETS[i];
-      const positions = movers.map(fix => ({
-        fixture_id: fix.id, pan: pos.pan, tilt: pos.tilt
-      }));
-      ins.run(pos.name, JSON.stringify(positions), i, pos.icon);
+  const updatePos = db.prepare('UPDATE mover_presets SET positions = ?, icon = ? WHERE is_system = 1 AND name = ?');
+  for (const pos of SYSTEM_MOVER_PRESETS) {
+    const row = db.prepare('SELECT id, positions FROM mover_presets WHERE is_system = 1 AND name = ?').get(pos.name);
+    const positions = movers.map(fix => ({ fixture_id: fix.id, pan: pos.pan, tilt: pos.tilt }));
+    if (!row) {
+      sortOrder += 1;
+      ins.run(pos.name, JSON.stringify(positions), sortOrder, pos.icon);
+      console.log(`[DB] Added system mover preset: ${pos.name}`);
+    } else if (movers.length > 0) {
+      let parsed = [];
+      try { parsed = JSON.parse(row.positions || '[]'); } catch { parsed = []; }
+      const byId = new Map(parsed.map(p => [p.fixture_id, p]));
+      let changed = false;
+      for (const fix of movers) {
+        if (!byId.has(fix.id)) {
+          byId.set(fix.id, { fixture_id: fix.id, pan: pos.pan, tilt: pos.tilt });
+          changed = true;
+        }
+      }
+      if (changed) {
+        updatePos.run(JSON.stringify([...byId.values()]), pos.icon, pos.name);
+      }
     }
-  });
-  seed();
-  console.log(`[DB] Seeded ${SYSTEM_MOVER_PRESETS.length} system mover presets for ${movers.length} mover(s)`);
+  }
+}
+
+function seedDefaultMoverPresets() {
+  // Check if system presets exist (migration-safe)
+  const sysCount = db.prepare('SELECT COUNT(*) as c FROM mover_presets WHERE is_system = 1').get().c;
+  if (sysCount < SYSTEM_MOVER_PRESETS.length) {
+    // Get all mover fixtures (those with pan + tilt channels)
+    const fixtures = getFixtures();
+    const movers = fixtures.filter(f =>
+      f.channels.some(ch => ch.type === 'pan') &&
+      f.channels.some(ch => ch.type === 'tilt')
+    );
+
+    // Seed system presets even with no movers — positions will be empty until fixtures are added
+    const ins = db.prepare('INSERT INTO mover_presets (name, positions, sort_order, is_system, icon) VALUES (?, ?, ?, 1, ?)');
+    const seed = db.transaction(() => {
+      // Remove any old system presets to avoid duplicates during migration
+      db.prepare('DELETE FROM mover_presets WHERE is_system = 1').run();
+      for (let i = 0; i < SYSTEM_MOVER_PRESETS.length; i++) {
+        const pos = SYSTEM_MOVER_PRESETS[i];
+        const positions = movers.map(fix => ({
+          fixture_id: fix.id, pan: pos.pan, tilt: pos.tilt
+        }));
+        ins.run(pos.name, JSON.stringify(positions), i, pos.icon);
+      }
+    });
+    seed();
+    console.log(`[DB] Seeded ${SYSTEM_MOVER_PRESETS.length} system mover presets for ${movers.length} mover(s)`);
+  }
+  ensureSystemMoverPresets();
 }
 
 // ─── Generator Config (stored in config table as JSON) ──────────────────────
@@ -4586,7 +4623,7 @@ const GENERATOR_CONFIG_DEFAULTS = {
     drop:      { barsPerMove: 0.5, range: 1.0, speed: 'fast' },
     outro:     { barsPerMove: 4,   range: 0.3, speed: 'slow' },
   },
-  gen_speed_dmx: { slow: 200, medium: 140, fast: 40 },
+  gen_speed_dmx: { slow: 200, medium: 140, fast: 40, turbo: 8 },
   gen_section_effects: {
     intro:     { regular: ['color_fade', 'pulse'],            cellAware: ['color_wave', 'fire'] },
     verse:     { regular: ['pulse', 'color_fade', 'rainbow'], cellAware: ['color_wave', 'sparkle'] },

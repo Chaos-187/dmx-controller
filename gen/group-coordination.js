@@ -77,16 +77,16 @@ function getFixtureGroup(fix, groupMap, filterIds) {
  * @returns {string} One of COORD_MODES
  */
 function pickCoordMode(sectionLabel, rand) {
-  // Calm sections → sync or mirror; energetic → anything
+  // Calm sections → sync or mirror; energetic → cascade/fan for unified rolls
   const weights = {
-    intro:     { sync: 0.75, mirror: 0.2, fan: 0.0, cascade: 0.05, opposite: 0.0 },
-    verse:     { sync: 0.6, mirror: 0.25, fan: 0.05, cascade: 0.05, opposite: 0.05 },
-    chorus:    { sync: 0.45, mirror: 0.25, fan: 0.1, cascade: 0.1, opposite: 0.1 },
-    bridge:    { sync: 0.55, mirror: 0.25, fan: 0.05, cascade: 0.1, opposite: 0.05 },
-    breakdown: { sync: 0.7, mirror: 0.2, fan: 0.05, cascade: 0.05, opposite: 0.0 },
-    buildup:   { sync: 0.35, mirror: 0.2, fan: 0.15, cascade: 0.2, opposite: 0.1 },
-    drop:      { sync: 0.35, mirror: 0.2, fan: 0.15, cascade: 0.15, opposite: 0.15 },
-    outro:     { sync: 0.75, mirror: 0.15, fan: 0.05, cascade: 0.05, opposite: 0.0 },
+    intro:     { sync: 0.55, mirror: 0.2, fan: 0.05, cascade: 0.18, opposite: 0.02 },
+    verse:     { sync: 0.35, mirror: 0.2, fan: 0.1, cascade: 0.28, opposite: 0.07 },
+    chorus:    { sync: 0.25, mirror: 0.15, fan: 0.15, cascade: 0.3, opposite: 0.15 },
+    bridge:    { sync: 0.45, mirror: 0.2, fan: 0.1, cascade: 0.2, opposite: 0.05 },
+    breakdown: { sync: 0.55, mirror: 0.2, fan: 0.05, cascade: 0.18, opposite: 0.02 },
+    buildup:   { sync: 0.2, mirror: 0.15, fan: 0.18, cascade: 0.32, opposite: 0.15 },
+    drop:      { sync: 0.2, mirror: 0.15, fan: 0.18, cascade: 0.27, opposite: 0.2 },
+    outro:     { sync: 0.6, mirror: 0.15, fan: 0.05, cascade: 0.18, opposite: 0.02 },
   };
   const w = weights[sectionLabel] || weights.verse;
   const r = rand();

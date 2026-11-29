@@ -325,6 +325,129 @@ function goboCatalogEntryId(entry) {
   return entry.gobo_set_id != null ? entry.gobo_set_id : entry.fixture_type_id;
 }
 
+function goboGroupsForEntry(entry) {
+  if (!entry?.fixture_ids?.length) return [];
+  const wheel = new Set(entry.fixture_ids.map((id) => Number(id)));
+  const groupIds = new Set();
+  for (const f of S.fixtures || []) {
+    if (!wheel.has(Number(f.id))) continue;
+    for (const gid of f.group_ids || []) groupIds.add(gid);
+  }
+  return (S.groups || []).filter((g) => groupIds.has(g.id));
+}
+
+function goboFixturesForEntry(entry) {
+  if (!entry?.fixture_ids?.length) return [];
+  const wheel = new Set(entry.fixture_ids.map((id) => Number(id)));
+  return getEnabledFixtures(S.fixtures || []).filter((f) => wheel.has(Number(f.id)));
+}
+
+function goboFixtureOverrideLabel(fixtureId) {
+  const ov = S.goboOverrideByFixture[fixtureId] || S.goboOverrideByFixture[String(fixtureId)];
+  if (!ov) return '';
+  return String(ov.label || ov.slot_label || '').trim();
+}
+
+function goboTargetsOpen() {
+  return (S.goboTargetGroupIds && S.goboTargetGroupIds.size > 0) || S.goboFocusFixtureId != null;
+}
+
+function goboFixturesInApplyScope(entry) {
+  const fixtures = goboFixturesForEntry(entry);
+  if (S.goboFocusFixtureId != null) {
+    const fid = Number(S.goboFocusFixtureId);
+    const hit = fixtures.filter((f) => Number(f.id) === fid);
+    if (hit.length) return hit;
+  }
+  if (S.goboTargetGroupIds && S.goboTargetGroupIds.size > 0) {
+    return fixtures.filter((f) => (f.group_ids || []).some((gid) => S.goboTargetGroupIds.has(gid)));
+  }
+  return [];
+}
+
+function goboSlotActiveForScope(entry, slot) {
+  const scope = goboFixturesInApplyScope(entry);
+  return scope.some((f) => {
+    const ov = S.goboOverrideByFixture[f.id] || S.goboOverrideByFixture[String(f.id)];
+    if (!ov) return false;
+    if (ov.slot_index != null && ov.slot_index === slot.index) return true;
+    const a = String(ov.label || ov.slot_label || '').trim().toLowerCase();
+    const b = String(slot.label || '').trim().toLowerCase();
+    return a && b && a === b;
+  });
+}
+
+function renderGoboTargetChips(entry) {
+  const groupRow = document.getElementById('goboTargetGroups');
+  const fixRow = document.getElementById('goboTargetFixtures');
+  const hint = document.getElementById('goboTargetHint');
+  if (!groupRow || !fixRow) return;
+  if (!entry) {
+    groupRow.innerHTML = '';
+    fixRow.innerHTML = '';
+    if (hint) hint.textContent = 'Select a gobo wheel below, then choose groups and/or fixtures.';
+    return;
+  }
+  const groups = goboGroupsForEntry(entry);
+  const fixtures = goboFixturesForEntry(entry);
+  const open = goboTargetsOpen();
+  if (hint) {
+    if (S.goboFocusFixtureId != null) {
+      const f = fixtures.find((x) => Number(x.id) === Number(S.goboFocusFixtureId));
+      hint.textContent = f
+        ? 'Assigning to “' + f.name + '”. Pick a slot below.'
+        : 'Tap a fixture, then pick a gobo slot.';
+    } else if (open) {
+      hint.textContent = 'Applying to selected group(s). Tap All to reset, or tap a fixture for one light.';
+    } else {
+      hint.textContent = 'Tap one fixture, then pick a gobo slot. The name under each fixture shows its current gobo.';
+    }
+  }
+
+  const allActive = !open ? ' active' : '';
+  groupRow.innerHTML = '<button type="button" class="chip' + allActive + '" data-gid="">All</button>'
+    + groups.map((g) => {
+      const active = S.goboTargetGroupIds.has(g.id) ? ' active' : '';
+      return '<button type="button" class="chip' + active + '" data-gid="' + g.id + '">' + esc(g.name) + '</button>';
+    }).join('');
+  groupRow.querySelectorAll('.chip').forEach((el) => {
+    el.addEventListener('click', () => {
+      if (el.dataset.gid === '') {
+        S.goboTargetGroupIds = new Set();
+        S.goboFocusFixtureId = null;
+      } else {
+        const gid = +el.dataset.gid;
+        S.goboFocusFixtureId = null;
+        if (S.goboTargetGroupIds.has(gid)) S.goboTargetGroupIds.delete(gid);
+        else S.goboTargetGroupIds.add(gid);
+      }
+      UI.renderGobos();
+    });
+  });
+
+  fixRow.innerHTML = fixtures.map((f) => {
+    const selected = Number(S.goboFocusFixtureId) === Number(f.id);
+    const assigned = goboFixtureOverrideLabel(f.id);
+    let cls = 'chip gobo-fixture-chip';
+    if (selected) cls += ' active';
+    if (assigned) cls += ' gobo-fixture-assigned';
+    const sub = assigned
+      ? '<span class="gobo-fixture-assigned-label">' + esc(assigned) + '</span>'
+      : '<span class="gobo-fixture-assigned-label gobo-fixture-none">No gobo</span>';
+    return '<button type="button" class="' + cls + '" data-fid="' + f.id + '">' +
+      '<span class="gobo-fixture-name">' + esc(f.name) + '</span>' + sub + '</button>';
+  }).join('');
+  fixRow.querySelectorAll('.chip').forEach((el) => {
+    el.addEventListener('click', () => {
+      const fid = +el.dataset.fid;
+      S.goboTargetGroupIds = new Set();
+      if (Number(S.goboFocusFixtureId) === fid) S.goboFocusFixtureId = null;
+      else S.goboFocusFixtureId = fid;
+      UI.renderGobos();
+    });
+  });
+}
+
 UI.renderGobos = function () {
   const btn = document.getElementById('btnGobos');
   const hasGoboChannel = (S.fixtures || []).some((f) => (f.channels || []).some((c) => c.type === 'gobo'));
@@ -353,6 +476,7 @@ UI.renderGobos = function () {
   if (!chips) return;
   if (!hasCatalog) {
     chips.innerHTML = '';
+    renderGoboTargetChips(null);
     const grid = document.getElementById('goboSlotGrid');
     if (grid) {
       grid.innerHTML = '<div class="scene-empty">Gobo spots on the rig have no wheel map yet. Add slots in Config → Gobo Sets or Fixture Library → Gobos.</div>';
@@ -368,19 +492,25 @@ UI.renderGobos = function () {
     el.addEventListener('click', () => {
       S.selectedGoboSetId = +el.dataset.set;
       S.selectedGoboTypeId = S.selectedGoboSetId;
+      const nextEntry = S.goboCatalog.find((e) => goboCatalogEntryId(e) === S.selectedGoboSetId);
+      const wheel = new Set((nextEntry?.fixture_ids || []).map((id) => Number(id)));
+      if (S.goboFocusFixtureId != null && !wheel.has(Number(S.goboFocusFixtureId))) {
+        S.goboFocusFixtureId = null;
+      }
       UI.renderGobos();
     });
   });
 
   const activeSetId = S.selectedGoboSetId ?? S.selectedGoboTypeId;
   const entry = S.goboCatalog.find((e) => goboCatalogEntryId(e) === activeSetId) || S.goboCatalog[0];
+  renderGoboTargetChips(entry);
   const grid = document.getElementById('goboSlotGrid');
   if (!grid || !entry) {
     if (grid) grid.innerHTML = '<div class="scene-empty">No gobo sets on the rig. Assign wheels under Config → Gobo Sets or Fixture Types → Gobos.</div>';
     return;
   }
   grid.innerHTML = entry.slots.map((slot) => {
-    const active = S.activeGoboLabel && (slot.label === S.activeGoboLabel);
+    const active = goboSlotActiveForScope(entry, slot);
     const img = slot.image_url
       ? '<img class="gobo-thumb" src="' + esc(slot.image_url) + '" alt="">'
       : '<span class="gobo-thumb gobo-thumb-empty">' + (slot.label ? esc(slot.label.charAt(0)) : '?') + '</span>';
@@ -391,12 +521,35 @@ UI.renderGobos = function () {
     return '<button type="button" class="gobo-slot-btn' + (active ? ' active' : '') + '" data-idx="' + slot.index + '">' +
       img + colorDot + '<span class="gobo-slot-label">' + esc(slot.label || ('DMX ' + slot.dmx_value)) + '</span></button>';
   }).join('');
+  const scopeFixtures = goboFixturesInApplyScope(entry);
+  const withGoboFocus = scopeFixtures.filter((f) => (f.channels || []).some((c) => c.type === 'focus'));
+  const goboFocusRow = document.getElementById('goboFocusRow');
+  const goboFocusHint = document.getElementById('goboFocusHint');
+  const showGoboFocus = goboTargetsOpen() && withGoboFocus.length > 0;
+  if (goboFocusRow) goboFocusRow.style.display = showGoboFocus ? '' : 'none';
+  if (goboFocusHint) goboFocusHint.style.display = showGoboFocus ? '' : 'none';
+  const goboFocusInp = document.getElementById('goboManualFocus');
+  const goboFocusVal = document.getElementById('goboFocusVal');
+  if (goboFocusInp && showGoboFocus) {
+    const fv = focusValueForFixtureList(withGoboFocus);
+    if (document.activeElement !== goboFocusInp) {
+      goboFocusInp.value = String(fv);
+      if (goboFocusVal) goboFocusVal.textContent = String(fv);
+    }
+  }
+
+  const canApply = goboTargetsOpen();
   grid.querySelectorAll('.gobo-slot-btn').forEach((el) => {
+    el.classList.toggle('gobo-slot-disabled', !canApply);
     el.addEventListener('click', () => {
-      const idx = +el.dataset.idx;
-      S.activeGoboLabel = entry.slots[idx]?.label || null;
-      Actions.applyGoboCatalogEntry(entry, idx);
-      UI.renderGobos();
+      if (!goboTargetsOpen()) {
+        const hintEl = document.getElementById('goboTargetHint');
+        if (hintEl) {
+          hintEl.textContent = 'Select a fixture (or group) first, then pick a gobo slot.';
+        }
+        return;
+      }
+      Actions.applyGoboCatalogEntry(entry, +el.dataset.idx);
     });
   });
 };
@@ -449,6 +602,27 @@ UI.renderMovers = function () {
         '<button class="preset-btn" data-pid="' + p.id + '">' +
         '<span>' + (p.icon || '&#9673;') + '</span><span>' + esc(p.name) + '</span></button>').join('')
     : '<div class="scene-empty">No mover presets saved.</div>';
+  const focusRow = document.getElementById('moverFocusRow');
+  const focusHint = document.getElementById('moverFocusHint');
+  const withFocus = moversWithFocusChannel(movers);
+  if (focusRow) focusRow.style.display = withFocus.length ? '' : 'none';
+  if (focusHint) {
+    focusHint.style.display = withFocus.length ? '' : 'none';
+    if (withFocus.length) {
+      focusHint.textContent = 'Focus (venue): saved per mover — overrides sequences until cleared. '
+        + (S.selectedMovers.size ? 'Applies to selected chips.' : 'Applies to all movers.');
+    }
+  }
+  const focusInp = document.getElementById('manualFocus');
+  const focusVal = document.getElementById('focusVal');
+  if (focusInp && withFocus.length) {
+    const fv = focusValueForMoverSelection();
+    if (document.activeElement !== focusInp) {
+      focusInp.value = String(fv);
+      if (focusVal) focusVal.textContent = String(fv);
+    }
+  }
+
   grid.querySelectorAll('.preset-btn').forEach((el) => {
     el.addEventListener('click', () => {
       Actions.applyMoverPreset(+el.dataset.pid, getSelectedMovers().map((f) => f.id));

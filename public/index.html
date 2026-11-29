@@ -25,11 +25,8 @@
   <h1>Thaluxis <span>DMX</span></h1>
   <div class="now-playing" id="nowPlaying"></div>
   <div class="header-controls">
-    <div class="output-toggle inactive" id="outputToggle">
-      <span class="toggle-label">OFF</span>
-      <div class="toggle-switch" id="outputSwitch"></div>
-    </div>
-    <button class="btn-blackout" id="btnEmergencyBlackout" title="Emergency Blackout — kills all DMX output">BLACKOUT</button>
+    <button type="button" class="pill pill-output off" id="btnOutput" title="Toggle DMX output">OUTPUT OFF</button>
+    <button type="button" class="pill pill-blackout" id="btnEmergencyBlackout" aria-pressed="false" title="Emergency Blackout — kills all DMX output">BLACKOUT</button>
     <a href="touch3/" class="btn-touch2" target="_blank" title="Open Touch Interface">Touch Interface</a>
   </div>
 </header>
@@ -3642,7 +3639,10 @@ function connect() {
     else if (msg.type === 'midi_led_state') { renderLiveMidiState(msg); }
     else if (msg.type === 'midi_page') { if (typeof renderLiveMidiState === 'function') fetchAndRenderMidiState(); }
     else if (msg.type === 'midi_mappings_changed' || msg.type === 'midi_mapping_created') { if (typeof loadMidiMappings === 'function') loadMidiMappings(); fetchAndRenderMidiState(); }
-    else if (msg.type === 'midi_status') { if (typeof updateMidiStatus === 'function') updateMidiStatus(msg); fetchAndRenderMidiState(); }
+    else if (msg.type === 'midi_status') {
+      if (typeof updateMidiStatus === 'function') updateMidiStatus(msg);
+      if (msg.enabled !== false) fetchAndRenderMidiState();
+    }
     else if (msg.type === 'stem_progress') {
       const fill = document.getElementById('stemProgressFill');
       const lbl = document.getElementById('stemProgressLabel');
@@ -3688,6 +3688,8 @@ function connect() {
 const PAGE_COLORS_CSS = ['#6366f1','#fb923c','#34d399','#60a5fa','#c084fc'];
 
 function fetchAndRenderMidiState() {
+  const aside = document.querySelector('.decks-side');
+  if (aside && aside.hidden) return;
   fetch('/api/midi/led-state').then(r => r.json()).then(renderLiveMidiState).catch(() => {});
 }
 
@@ -3769,8 +3771,17 @@ function truncName(name, max) {
   return name.length <= max ? name : name.substring(0, max);
 }
 
-// Fetch initial MIDI state on page load
-fetchAndRenderMidiState();
+async function initMidiIndexWidget() {
+  try {
+    const data = await (await fetch('/api/midi/status')).json();
+    applyMidiIndexVisibility(data.enabled !== false);
+    if (data.enabled !== false) fetchAndRenderMidiState();
+  } catch {
+    applyMidiIndexVisibility(true);
+    fetchAndRenderMidiState();
+  }
+}
+initMidiIndexWidget();
 
 // ═══════════════════════════════════════════════════════════════
 //  Deck State Update
@@ -11271,12 +11282,12 @@ function sendDmxChannel(universe, channel, value) {
 }
 
 function updateOutputToggle() {
-  const toggle = document.getElementById('outputToggle');
-  const sw = document.getElementById('outputSwitch');
-  const label = toggle.querySelector('.toggle-label');
-  toggle.className = 'output-toggle ' + (dmxOutputOn ? 'active' : 'inactive');
-  sw.className = 'toggle-switch' + (dmxOutputOn ? ' on' : '');
-  label.textContent = dmxOutputOn ? 'ON' : 'OFF';
+  const btn = document.getElementById('btnOutput');
+  if (btn) {
+    btn.textContent = dmxOutputOn ? 'OUTPUT ON' : 'OUTPUT OFF';
+    btn.classList.toggle('off', !dmxOutputOn);
+  }
+  document.body.classList.toggle('dmx-output-off', !dmxOutputOn);
   updateDmxManualOutputBar();
 }
 
@@ -11311,7 +11322,7 @@ async function setDmxOutputEnabled(enabled) {
   });
 }
 
-document.getElementById('outputSwitch').addEventListener('click', () => {
+document.getElementById('btnOutput')?.addEventListener('click', () => {
   setDmxOutputEnabled(!dmxOutputOn);
 });
 document.getElementById('dmxManualOutputToggle')?.addEventListener('click', () => {
@@ -12619,6 +12630,7 @@ function bindQuickActionButtons() {
 document.getElementById('btnEmergencyBlackout').addEventListener('click', async () => {
   const btn = document.getElementById('btnEmergencyBlackout');
   btn.classList.add('active');
+  btn.setAttribute('aria-pressed', 'true');
 
   // Kill output and blackout all universes
   await fetch('/api/dmx/output', {
@@ -12639,7 +12651,10 @@ document.getElementById('btnEmergencyBlackout').addEventListener('click', async 
   // Stop any sweep animations
   if (typeof stopSweep === 'function') stopSweep();
 
-  setTimeout(() => btn.classList.remove('active'), 400);
+  setTimeout(() => {
+    btn.classList.remove('active');
+    btn.setAttribute('aria-pressed', 'false');
+  }, 400);
 });
 
 // ═══════════════════════════════════════════════════════════════
@@ -13990,8 +14005,17 @@ function midiTextColor(hexBg) {
   return lum > 140 ? '#000' : '#fff';
 }
 
+function applyMidiIndexVisibility(enabled) {
+  const on = enabled !== false;
+  const aside = document.querySelector('.decks-side');
+  const layout = document.querySelector('.decks-layout');
+  if (aside) aside.hidden = !on;
+  if (layout) layout.classList.toggle('no-midi-side', !on);
+}
+
 function applyMidiHardwareUi(enabled) {
   const on = enabled !== false;
+  applyMidiIndexVisibility(on);
   const cb = document.getElementById('cfgMidiEnabled');
   if (cb && cb.checked !== on) cb.checked = on;
   document.querySelectorAll('#midiHardwareSection, .midi-hardware-panel').forEach(el => {

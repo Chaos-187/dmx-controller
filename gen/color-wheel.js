@@ -81,6 +81,7 @@ function generateColorWheelCues(cues, cwFixtures, sections, beats, energyLevels,
             const basePaletteIdx = (si + Math.floor(ci / 4)) % palettes.length;
             paletteIdx = getColorOffset(gi, coordMode, basePaletteIdx, palettes.length);
           }
+          const coordMode = gi ? cwSectionModes.get(`cw-${gi.groupId}-${si}`) : null;
 
           const palette = palettes[paletteIdx];
 
@@ -141,7 +142,14 @@ function generateColorWheelCues(cues, cwFixtures, sections, beats, energyLevels,
 
           let startVals = { color_wheel: cwDmxValue };
           if (hasDimmer) {
-            startVals.dimmer = Math.round(startIntensity * 255);
+            let dim = Math.round(startIntensity * 255);
+            if (gi && gi.count >= 2 && (coordMode === 'cascade' || coordMode === 'fan')) {
+              const lead = (ci + Math.floor(secStartMs / Math.max(1, barMs))) % gi.count;
+              dim = gi.index === lead
+                ? dim
+                : Math.round(dim * (sec.label === 'chorus' || sec.label === 'drop' ? 0.35 : 0.22));
+            }
+            startVals.dimmer = dim;
           }
           startVals = applySpotLightChannelValues(startVals, fix);
 
