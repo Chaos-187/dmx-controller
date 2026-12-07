@@ -3154,12 +3154,12 @@ async function ensureConfigAuth(onSuccess) {
 //  Constants
 // ═══════════════════════════════════════════════════════════════
 const CHANNEL_TYPES = [
-  'dimmer','red','green','blue','white','amber','uv',
+  'dimmer','dimmer_fine','red','green','blue','white','amber','uv',
   'pan','pan_fine','tilt','tilt_fine',
-  'speed','strobe','gobo','gobo_rotation','color_wheel',
-  'prism','focus','zoom','frost','smoke','atmosphere','macro',
+  'speed','fixture_speed','strobe','gobo','gobo_rotation','gobo_rotation_fine','color_wheel','color_wheel_fine',
+  'prism','focus','focus_fine','zoom','frost','smoke','atmosphere','macro',
   'motor','motor_stop','motor_cw','motor_ccw',
-  'shutter_open','shutter_off',
+  'shutter_open','shutter_off','lamp_on','lamp_off','reset',
   'other'
 ];
 const CATEGORY_LABELS = {

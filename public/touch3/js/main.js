@@ -171,16 +171,6 @@ function initControls() {
   document.getElementById('btnCloseLights').addEventListener('click', () => modal.classList.remove('open'));
   modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('open'); });
 
-  const moversModal = document.getElementById('moversModal');
-  const btnMovers = document.getElementById('btnMovers');
-  if (btnMovers && moversModal) {
-    btnMovers.addEventListener('click', () => moversModal.classList.add('open'));
-    document.getElementById('btnCloseMovers').addEventListener('click', () => moversModal.classList.remove('open'));
-    moversModal.addEventListener('click', (e) => { if (e.target === moversModal) moversModal.classList.remove('open'); });
-  }
-
-  const gobosModal = document.getElementById('gobosModal');
-  const btnGobos = document.getElementById('btnGobos');
   const goboColorChk = document.getElementById('goboApplyColorCheck');
   if (goboColorChk) {
     goboColorChk.addEventListener('change', () => {
@@ -188,40 +178,35 @@ function initControls() {
       UI.renderGobos();
     });
   }
-  if (btnGobos && gobosModal) {
-    btnGobos.addEventListener('click', () => { UI.renderGobos(); gobosModal.classList.add('open'); });
-    document.getElementById('btnCloseGobos').addEventListener('click', () => gobosModal.classList.remove('open'));
-    gobosModal.addEventListener('click', (e) => { if (e.target === gobosModal) gobosModal.classList.remove('open'); });
-    const btnClear = document.getElementById('btnClearGobo');
-    if (btnClear) btnClear.addEventListener('click', () => { Actions.clearGobo(); UI.renderGobos(); });
-    const sendGoboFocus = () => {
-      const entry = S.goboCatalog.find((e) => {
-        const id = e.gobo_set_id != null ? e.gobo_set_id : e.fixture_type_id;
-        return id === (S.selectedGoboSetId ?? S.selectedGoboTypeId);
-      }) || S.goboCatalog[0];
-      if (!entry || !goboTargetsOpen()) return;
-      const targets = goboFixturesInApplyScope(entry)
+  const btnClearGobo = document.getElementById('btnClearGobo');
+  if (btnClearGobo) btnClearGobo.addEventListener('click', () => { Actions.clearGobo(); UI.renderGobos(); });
+  const sendGoboFocus = () => {
+    const entry = S.goboCatalog.find((e) => {
+      const id = e.gobo_set_id != null ? e.gobo_set_id : e.fixture_type_id;
+      return id === (S.selectedGoboSetId ?? S.selectedGoboTypeId);
+    }) || S.goboCatalog[0];
+    if (!entry || !goboTargetsOpen()) return;
+    const targets = goboFixturesInApplyScope(entry)
+      .filter((f) => (f.channels || []).some((c) => c.type === 'focus'))
+      .map((f) => f.id);
+    if (!targets.length) return;
+    Actions.setFocusOverride(targets, +document.getElementById('goboManualFocus').value);
+  };
+  bindSlider('goboManualFocus', 'goboFocusVal', sendGoboFocus);
+  document.getElementById('btnClearGoboFocus')?.addEventListener('click', () => {
+    const entry = S.goboCatalog.find((e) => {
+      const id = e.gobo_set_id != null ? e.gobo_set_id : e.fixture_type_id;
+      return id === (S.selectedGoboSetId ?? S.selectedGoboTypeId);
+    }) || S.goboCatalog[0];
+    let ids = null;
+    if (entry && goboTargetsOpen()) {
+      ids = goboFixturesInApplyScope(entry)
         .filter((f) => (f.channels || []).some((c) => c.type === 'focus'))
         .map((f) => f.id);
-      if (!targets.length) return;
-      Actions.setFocusOverride(targets, +document.getElementById('goboManualFocus').value);
-    };
-    bindSlider('goboManualFocus', 'goboFocusVal', sendGoboFocus);
-    document.getElementById('btnClearGoboFocus')?.addEventListener('click', () => {
-      const entry = S.goboCatalog.find((e) => {
-        const id = e.gobo_set_id != null ? e.gobo_set_id : e.fixture_type_id;
-        return id === (S.selectedGoboSetId ?? S.selectedGoboTypeId);
-      }) || S.goboCatalog[0];
-      let ids = null;
-      if (entry && goboTargetsOpen()) {
-        ids = goboFixturesInApplyScope(entry)
-          .filter((f) => (f.channels || []).some((c) => c.type === 'focus'))
-          .map((f) => f.id);
-        if (!ids.length) ids = null;
-      }
-      Actions.clearFocusOverride(ids).then(() => UI.renderGobos());
-    });
-  }
+      if (!ids.length) ids = null;
+    }
+    Actions.clearFocusOverride(ids).then(() => UI.renderGobos());
+  });
 
   const mirrorModal = document.getElementById('mirrorModal');
   const btnMirror = document.getElementById('btnMirror');
@@ -268,6 +253,16 @@ function initControls() {
     S.favEditMode = !S.favEditMode;
     UI.renderFavorites();
   });
+
+  const moversSubSeg = document.getElementById('moversSubSeg');
+  if (moversSubSeg) {
+    moversSubSeg.querySelectorAll('[data-movers-sub]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (btn.hidden) return;
+        UI.setMoversSubPanel(btn.dataset.moversSub);
+      });
+    });
+  }
 }
 
 /* ── Boot ── */

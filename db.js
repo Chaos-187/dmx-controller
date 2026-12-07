@@ -998,6 +998,8 @@ function init() {
   migrateKamMotorRangesV2();
   migrateFtdiUsbRefreshRate();
   migrateShutterStrobeChannelTypes();
+  migrateMac250KryptonExtendedChannelTypes();
+  migrateMac250KryptonSpeedRangeTypes();
 
   // Seed default color wheel map for 60W Spot Moving Head
   seedDefaultColorWheelMap();
@@ -2088,6 +2090,184 @@ function backfillVdjImportFingerprintFromLibrary() {
     );
   } catch {
     /* library path unreadable at migrate time */
+  }
+}
+
+/** MAC 250 Krypton / BEAST — 16-bit Extended (17ch). Manual DMX protocol pp.27–29. */
+const MAC250_KRYPTON_SHUTTER_RANGES = [
+  { min: 0, max: 19, label: 'Shutter closed', type: 'shutter_off' },
+  { min: 20, max: 49, label: 'Shutter open', type: 'shutter_open' },
+  { min: 50, max: 72, label: 'Strobe 0.1–20 Hz', type: 'strobe' },
+  { min: 73, max: 79, label: 'Shutter open', type: 'shutter_open' },
+  { min: 80, max: 99, label: 'Opening pulse fast→slow', type: 'strobe' },
+  { min: 100, max: 119, label: 'Closing pulse slow→fast', type: 'strobe' },
+  { min: 120, max: 127, label: 'Shutter open', type: 'shutter_open' },
+  { min: 128, max: 187, label: 'Random strobe fast→slow', type: 'strobe' },
+  { min: 188, max: 190, label: 'Shutter open', type: 'shutter_open' },
+  { min: 191, max: 196, label: 'Random opening pulse fast→slow', type: 'strobe' },
+  { min: 197, max: 202, label: 'Random closing pulse slow→fast', type: 'strobe' },
+  { min: 203, max: 207, label: 'Shutter open', type: 'shutter_open' },
+  { min: 208, max: 217, label: 'Reset fixture (hold 5s)', type: 'reset' },
+  { min: 218, max: 227, label: 'Shutter open', type: 'shutter_open' },
+  { min: 228, max: 237, label: 'Lamp on (hold 2s)', type: 'lamp_on' },
+  { min: 238, max: 247, label: 'Shutter open', type: 'shutter_open' },
+  { min: 248, max: 255, label: 'Lamp off (hold 2s)', type: 'lamp_off' },
+];
+
+const MAC250_KRYPTON_PRISM_RANGES = [
+  { min: 0, max: 19, label: 'Prism off', type: 'other' },
+  { min: 20, max: 79, label: 'Rotating prism CCW fast→slow', type: 'prism' },
+  { min: 80, max: 89, label: 'Prism stop', type: 'prism' },
+  { min: 90, max: 149, label: 'Rotating prism CW slow→fast', type: 'prism' },
+  { min: 150, max: 215, label: 'Prism off', type: 'other' },
+  { min: 216, max: 220, label: 'Prism/Gobo macro 1', type: 'macro' },
+  { min: 221, max: 225, label: 'Prism/Gobo macro 2', type: 'macro' },
+  { min: 226, max: 230, label: 'Prism/Gobo macro 3', type: 'macro' },
+  { min: 231, max: 235, label: 'Prism/Gobo macro 4', type: 'macro' },
+  { min: 236, max: 240, label: 'Prism/Gobo macro 5', type: 'macro' },
+  { min: 241, max: 245, label: 'Prism/Gobo macro 6', type: 'macro' },
+  { min: 246, max: 250, label: 'Prism/Gobo macro 7', type: 'macro' },
+  { min: 251, max: 255, label: 'Prism/Gobo macro 8', type: 'macro' },
+];
+
+const MAC250_KRYPTON_PAN_TILT_SPEED_RANGES = [
+  { min: 0, max: 2, label: 'Tracking fast', type: 'other' },
+  { min: 3, max: 245, label: 'Pan/tilt speed fast→slow', type: 'speed' },
+  { min: 246, max: 248, label: 'Tracking fast (PTSP NORM)', type: 'other' },
+  { min: 249, max: 251, label: 'Tracking fast (PTSP FAST)', type: 'other' },
+  { min: 252, max: 255, label: 'Blackout while moving', type: 'other' },
+];
+
+const MAC250_KRYPTON_FIXTURE_SPEED_RANGES = [
+  { min: 0, max: 2, label: 'Effects speed fast', type: 'other' },
+  { min: 3, max: 245, label: 'Effects speed fast→slow', type: 'fixture_speed' },
+  { min: 246, max: 248, label: 'Effects speed (SCUT OFF)', type: 'other' },
+  { min: 249, max: 251, label: 'Effects speed (SCUT ON)', type: 'other' },
+  { min: 252, max: 255, label: 'Blackout while moving', type: 'other' },
+];
+
+const MAC250_KRYPTON_EXTENDED_CHANNELS = [
+  { channel_number: 1, name: 'Shutter / Maintenance', type: 'strobe', default_value: 32, ranges: MAC250_KRYPTON_SHUTTER_RANGES },
+  { channel_number: 2, name: 'Dimmer', type: 'dimmer', default_value: 0 },
+  { channel_number: 3, name: 'Dimmer fine', type: 'dimmer_fine', default_value: 0 },
+  { channel_number: 4, name: 'Color Wheel', type: 'color_wheel', default_value: 0 },
+  { channel_number: 5, name: 'Color Wheel fine', type: 'color_wheel_fine', default_value: 0 },
+  { channel_number: 6, name: 'Rotating Gobo', type: 'gobo', default_value: 0 },
+  { channel_number: 7, name: 'Gobo Rotation', type: 'gobo_rotation', default_value: 0 },
+  { channel_number: 8, name: 'Gobo Rotation fine', type: 'gobo_rotation_fine', default_value: 0 },
+  { channel_number: 9, name: 'Focus', type: 'focus', default_value: 128 },
+  { channel_number: 10, name: 'Focus fine', type: 'focus_fine', default_value: 0 },
+  { channel_number: 11, name: 'Prism / Macros', type: 'prism', default_value: 0, ranges: MAC250_KRYPTON_PRISM_RANGES },
+  { channel_number: 12, name: 'Pan', type: 'pan', default_value: 128 },
+  { channel_number: 13, name: 'Pan fine', type: 'pan_fine', default_value: 0 },
+  { channel_number: 14, name: 'Tilt', type: 'tilt', default_value: 128 },
+  { channel_number: 15, name: 'Tilt fine', type: 'tilt_fine', default_value: 0 },
+  { channel_number: 16, name: 'Pan/Tilt Speed', type: 'speed', default_value: 0, ranges: MAC250_KRYPTON_PAN_TILT_SPEED_RANGES },
+  { channel_number: 17, name: 'Effects Speed', type: 'fixture_speed', default_value: 0, ranges: MAC250_KRYPTON_FIXTURE_SPEED_RANGES },
+];
+
+function isMac250KryptonExtendedMode(modeId) {
+  const count = db.prepare(
+    'SELECT COUNT(*) AS c FROM fixture_type_channels WHERE mode_id = ?',
+  ).get(modeId).c;
+  if (count !== 17) return false;
+  const ch4 = db.prepare(
+    'SELECT type, name FROM fixture_type_channels WHERE mode_id = ? AND channel_number = 4',
+  ).get(modeId);
+  const ch6 = db.prepare(
+    'SELECT type, name FROM fixture_type_channels WHERE mode_id = ? AND channel_number = 6',
+  ).get(modeId);
+  const ch12 = db.prepare(
+    'SELECT type, name FROM fixture_type_channels WHERE mode_id = ? AND channel_number = 12',
+  ).get(modeId);
+  if (!ch4 || !ch6 || !ch12) return false;
+  const colorAt4 = ch4.type === 'color_wheel' || /color/i.test(ch4.name || '');
+  const goboAt6 = ch6.type === 'gobo' || /gobo/i.test(ch6.name || '');
+  const panAt12 = ch12.type === 'pan' || /\bpan\b/i.test(ch12.name || '');
+  return colorAt4 && goboAt6 && panAt12;
+}
+
+/**
+ * In-place upgrade for existing MAC 250 Krypton 16-bit Extended fixture types (17ch)
+ * — keeps patched fixtures, addresses, and modes; fixes channel types/ranges.
+ */
+function migrateMac250KryptonExtendedChannelTypes() {
+  const done = db.prepare("SELECT value FROM config WHERE key = 'mac250_krypton_extended_types_v1'").get();
+  if (done?.value === '1') return;
+
+  const modes = db.prepare(`
+    SELECT m.id AS mode_id, m.name AS mode_name, ft.id AS type_id, ft.name AS type_name
+    FROM fixture_type_modes m
+    JOIN fixture_types ft ON ft.id = m.fixture_type_id
+  `).all();
+
+  const update = db.prepare(`
+    UPDATE fixture_type_channels
+    SET name = ?, type = ?, ranges = ?, default_value = ?
+    WHERE mode_id = ? AND channel_number = ?
+  `);
+
+  let modeCount = 0;
+  let channelCount = 0;
+
+  for (const row of modes) {
+    if (!isMac250KryptonExtendedMode(row.mode_id)) continue;
+    modeCount++;
+    for (const ch of MAC250_KRYPTON_EXTENDED_CHANNELS) {
+      const rangesJson = ch.ranges ? JSON.stringify(ch.ranges) : null;
+      const r = update.run(
+        ch.name,
+        ch.type,
+        rangesJson,
+        ch.default_value ?? 0,
+        row.mode_id,
+        ch.channel_number,
+      );
+      channelCount += r.changes;
+    }
+    console.log(`[DB] MAC 250 Krypton Extended channel map applied: "${row.type_name}" mode "${row.mode_name}"`);
+  }
+
+  db.prepare("INSERT OR REPLACE INTO config (key, value) VALUES ('mac250_krypton_extended_types_v1', '1')").run();
+  if (modeCount > 0) {
+    invalidateFixtureChannelMapCache();
+    console.log(`[DB] MAC 250 Krypton Extended: updated ${channelCount} channel row(s) across ${modeCount} mode(s)`);
+  }
+}
+
+/**
+ * Ch16/17: only the 3–245 proportional band should use range type speed / fixture_speed.
+ * Tracking and menu slots are type other so sliders map to the fast→slow band, not 0–2.
+ */
+function migrateMac250KryptonSpeedRangeTypes() {
+  const done = db.prepare("SELECT value FROM config WHERE key = 'mac250_krypton_speed_range_types_v2'").get();
+  if (done?.value === '1') return;
+
+  const modes = db.prepare(`
+    SELECT m.id AS mode_id, ft.name AS type_name, m.name AS mode_name
+    FROM fixture_type_modes m
+    JOIN fixture_types ft ON ft.id = m.fixture_type_id
+  `).all();
+
+  const updateRanges = db.prepare(`
+    UPDATE fixture_type_channels
+    SET ranges = ?
+    WHERE mode_id = ? AND channel_number = ?
+  `);
+
+  let modeCount = 0;
+  for (const row of modes) {
+    if (!isMac250KryptonExtendedMode(row.mode_id)) continue;
+    modeCount++;
+    updateRanges.run(JSON.stringify(MAC250_KRYPTON_PAN_TILT_SPEED_RANGES), row.mode_id, 16);
+    updateRanges.run(JSON.stringify(MAC250_KRYPTON_FIXTURE_SPEED_RANGES), row.mode_id, 17);
+    console.log(`[DB] MAC 250 Krypton speed ranges (v2): "${row.type_name}" mode "${row.mode_name}"`);
+  }
+
+  db.prepare("INSERT OR REPLACE INTO config (key, value) VALUES ('mac250_krypton_speed_range_types_v2', '1')").run();
+  if (modeCount > 0) {
+    invalidateFixtureChannelMapCache();
+    console.log(`[DB] MAC 250 Krypton speed range types v2: ${modeCount} mode(s)`);
   }
 }
 

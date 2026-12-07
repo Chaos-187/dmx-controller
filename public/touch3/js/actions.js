@@ -236,12 +236,24 @@ Actions.applyGobo = function (goboSetId, slotIndex) {
   const body = {
     slot_index: slotIndex,
     ..._goboTouchTargetFields(entry || { gobo_set_id: goboSetId }),
+    ...(entry ? _goboSlotExtrasBody(entry, slotIndex) : {}),
   };
   if (!body.gobo_set_id) body.gobo_set_id = goboSetId;
   const color = _goboColorPayload();
   if (color) body.color = color;
   return post('/api/touch/gobo', body);
 };
+
+function _goboSlotExtrasBody(entry, slotIndex) {
+  const slot = entry?.slots?.[slotIndex];
+  if (!slot) return {};
+  return {
+    gobo_rotation: slot.gobo_rotation,
+    prism: slot.prism,
+    focus: slot.focus,
+    _inlineExtras: true,
+  };
+}
 
 Actions.applyGoboCatalogEntry = function (entry, slotIndex) {
   if (!entry) return;
@@ -250,6 +262,7 @@ Actions.applyGoboCatalogEntry = function (entry, slotIndex) {
   const base = {
     slot_index: slotIndex,
     ...target,
+    ..._goboSlotExtrasBody(entry, slotIndex),
   };
   const color = _resolveGoboApplyColor(entry, slotIndex);
   if (color) base.color = color;

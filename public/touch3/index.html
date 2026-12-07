@@ -97,6 +97,65 @@
     </div>
   </section>
 
+  <section class="card panel-page panel-movers" data-panel="movers">
+    <div class="card-head movers-page-head">
+      <div class="seg movers-sub-seg" id="moversSubSeg" role="tablist" aria-label="Movers section">
+        <button type="button" role="tab" data-movers-sub="position" class="active">Position</button>
+        <button type="button" role="tab" data-movers-sub="gobos">Gobos</button>
+      </div>
+    </div>
+    <div class="card-scroll movers-page-scroll">
+
+      <div id="moversPageMoverBlock" class="movers-sub-panel" data-movers-sub-panel="position" role="tabpanel">
+        <div class="movers-toolbar movers-toolbar-compact">
+          <button type="button" class="touch-pad-btn touch-pad-btn-sm" id="btnClearMove">Clear move</button>
+          <button type="button" class="touch-pad-btn touch-pad-btn-sm" id="btnClearFocus" title="Clear focus latch">Clear focus</button>
+        </div>
+        <div class="touch-scroll-h mover-strip-wrap mover-strip-fit">
+          <div class="chip-row chip-row-nowrap" id="moverChips"></div>
+        </div>
+        <div class="touch-scroll-h preset-strip-wrap">
+          <div class="preset-strip" id="moverPresetGrid"></div>
+        </div>
+        <div class="mover-sliders mover-sliders-fit">
+          <div class="slider-row slider-row-compact"><span class="s-label">Pan</span><input type="range" id="manualPan" min="0" max="255" value="128"><span class="s-val" id="panVal">128</span></div>
+          <div class="slider-row slider-row-compact"><span class="s-label">Tilt</span><input type="range" id="manualTilt" min="0" max="255" value="128"><span class="s-val" id="tiltVal">128</span></div>
+          <div class="slider-row slider-row-compact"><span class="s-label">Speed</span><input type="range" id="manualSpeed" min="0" max="255" value="128"><span class="s-val" id="speedVal">128</span></div>
+          <div class="slider-row slider-row-compact" id="moverFocusRow"><span class="s-label">Focus</span><input type="range" id="manualFocus" min="0" max="255" value="128"><span class="s-val" id="focusVal">128</span></div>
+        </div>
+        <p class="sr-only" id="moverFocusHint">Focus overrides sequences until cleared.</p>
+      </div>
+
+      <div id="moversPageGoboBlock" class="movers-sub-panel" data-movers-sub-panel="gobos" role="tabpanel" hidden>
+        <div class="movers-gobo-top">
+          <div class="movers-toolbar movers-toolbar-compact">
+            <button type="button" class="touch-pad-btn touch-pad-btn-sm" id="btnClearGobo">Clear gobo</button>
+            <button type="button" class="touch-pad-btn touch-pad-btn-sm" id="btnClearGoboFocus" title="Clear focus latch">Clear focus</button>
+          </div>
+          <label class="gobo-color-opt-compact">
+            <input type="checkbox" id="goboApplyColorCheck" checked>
+            <span>+ Colors tab</span>
+            <span id="goboColorHint" class="gobo-color-hint"></span>
+          </label>
+        </div>
+        <p class="sr-only" id="goboTargetHint">Tap a fixture or group, then a gobo slot.</p>
+        <div class="touch-scroll-h mover-strip-wrap mover-strip-fit">
+          <div class="chip-row chip-row-nowrap" id="goboTypeChips"></div>
+        </div>
+        <div class="touch-scroll-h mover-strip-wrap mover-strip-fit">
+          <div class="chip-row chip-row-nowrap" id="goboTargetGroups"></div>
+        </div>
+        <div class="touch-scroll-h mover-strip-wrap mover-strip-fit">
+          <div class="chip-row chip-row-nowrap gobo-fixture-strip" id="goboTargetFixtures"></div>
+        </div>
+        <p class="sr-only" id="goboFocusHint" hidden>Focus for selected fixtures.</p>
+        <div class="slider-row slider-row-compact" id="goboFocusRow" hidden><span class="s-label">Focus</span><input type="range" id="goboManualFocus" min="0" max="255" value="128"><span class="s-val" id="goboFocusVal">128</span></div>
+        <div class="gobo-slots-fit" id="goboSlotGrid"></div>
+      </div>
+
+    </div>
+  </section>
+
   <section class="card panel-page card-fx" data-panel="effects">
     <div class="card-head">
       <h2>Effects</h2>
@@ -159,6 +218,10 @@
     <span class="pn-icon">&#127916;</span>
     <span class="pn-label">Scenes</span>
   </button>
+  <button type="button" class="panel-nav-btn" data-panel="movers" id="panelNavMovers" hidden>
+    <span class="pn-icon">&#127919;</span>
+    <span class="pn-label">Movers</span>
+  </button>
   <button type="button" class="panel-nav-btn" data-panel="effects">
     <span class="pn-icon">&#10024;</span>
     <span class="pn-label">Effects</span>
@@ -174,67 +237,9 @@
   <span class="s-label">Master</span>
   <input type="range" id="masterDim" min="0" max="255" value="255">
   <span class="s-val" id="masterDimVal">255</span>
-  <button class="lights-btn" id="btnGobos" style="display:none">&#128311; Gobos</button>
-  <button class="lights-btn" id="btnMovers" style="display:none">&#127919; Movers</button>
   <button class="lights-btn" id="btnMirror" style="display:none">&#127922; Spin</button>
   <button class="lights-btn" id="btnLights">&#128161; Lights</button>
 </footer>
-
-<!-- ══════ Movers Modal ══════ -->
-<div class="modal" id="moversModal">
-  <div class="modal-sheet">
-    <div class="modal-head">
-      <h2>&#127919; Movers</h2>
-      <div class="modal-head-actions">
-        <button class="mini-btn" id="btnClearFocus" title="Clear focus latch">Clear Focus</button>
-        <button class="mini-btn" id="btnClearMove">Clear Move</button>
-        <button class="modal-close" id="btnCloseMovers">&#10005;</button>
-      </div>
-    </div>
-    <div class="modal-body touch-scroll" id="moversCard">
-      <div class="chip-row" id="moverChips"></div>
-      <div class="preset-grid" id="moverPresetGrid"></div>
-      <div class="mover-sliders">
-        <div class="slider-row"><span class="s-label">Pan</span><input type="range" id="manualPan" min="0" max="255" value="128"><span class="s-val" id="panVal">128</span></div>
-        <div class="slider-row"><span class="s-label">Tilt</span><input type="range" id="manualTilt" min="0" max="255" value="128"><span class="s-val" id="tiltVal">128</span></div>
-        <div class="slider-row"><span class="s-label">Speed</span><input type="range" id="manualSpeed" min="0" max="255" value="128"><span class="s-val" id="speedVal">128</span></div>
-        <p class="fav-hint" id="moverFocusHint" style="margin:10px 0 6px">Focus (venue): adjust beam sharpness for selected movers. Saved automatically — survives sequences.</p>
-        <div class="slider-row" id="moverFocusRow"><span class="s-label">Focus</span><input type="range" id="manualFocus" min="0" max="255" value="128"><span class="s-val" id="focusVal">128</span></div>
-      </div>
-    </div>
-  </div>
-</div>
-
-<!-- ══════ Gobos ══════ -->
-<div class="modal" id="gobosModal">
-  <div class="modal-sheet">
-    <div class="modal-head">
-      <h2>&#128311; Gobos</h2>
-      <div class="modal-head-actions">
-        <button class="mini-btn" id="btnClearGoboFocus" title="Clear focus latch for targeted fixtures">Clear Focus</button>
-        <button class="mini-btn" id="btnClearGobo">Clear Override</button>
-        <button class="modal-close" id="btnCloseGobos">&#10005;</button>
-      </div>
-    </div>
-    <div class="modal-body touch-scroll" id="gobosCard">
-      <p class="fav-hint">Slot colors are set in Config → Gobo Sets (per slot). If a slot has no color, optional Colors-tab fallback applies when enabled below.</p>
-      <label class="gobo-color-opt" style="display:flex;align-items:center;gap:8px;margin:8px 0 10px;font-size:13px;cursor:pointer">
-        <input type="checkbox" id="goboApplyColorCheck" checked style="accent-color:var(--accent)">
-        <span>Apply color from Colors tab <span id="goboColorHint" style="color:var(--text-dim)">(pick a color first)</span></span>
-      </label>
-      <p class="fav-hint" id="goboTargetHint">Tap one fixture (or a group), then pick a gobo slot. The name under each fixture shows its current gobo. Double-tap a slot to save to ♥ Favorites (that wheel&apos;s lights only).</p>
-      <p class="fav-hint" style="margin-top:0;margin-bottom:6px;font-size:11px">Groups (optional)</p>
-      <div class="chip-row" id="goboTargetGroups"></div>
-      <p class="fav-hint" style="margin-top:0;margin-bottom:6px;font-size:11px">Fixtures</p>
-      <div class="chip-row" id="goboTargetFixtures"></div>
-      <p class="fav-hint" id="goboFocusHint" style="margin:10px 0 6px;display:none">Focus (venue): for targeted fixtures with a focus channel — overrides sequences until cleared.</p>
-      <div class="slider-row" id="goboFocusRow" style="display:none"><span class="s-label">Focus</span><input type="range" id="goboManualFocus" min="0" max="255" value="128"><span class="s-val" id="goboFocusVal">128</span></div>
-      <p class="fav-hint" style="margin-top:0;margin-bottom:8px;font-size:11px">Gobo wheel</p>
-      <div class="chip-row" id="goboTypeChips"></div>
-      <div class="gobo-grid" id="goboSlotGrid"></div>
-    </div>
-  </div>
-</div>
 
 <!-- ══════ Mirror ball spin ══════ -->
 <div class="modal" id="mirrorModal">

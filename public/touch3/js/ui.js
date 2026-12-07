@@ -448,32 +448,75 @@ function renderGoboTargetChips(entry) {
   });
 }
 
+UI.syncMoversPanelNav = function () {
+  const show = touchShowMoversPanel();
+  const nav = document.getElementById('panelNavMovers');
+  const navRoot = document.getElementById('panelNav');
+  if (nav) nav.hidden = !show;
+  if (navRoot) navRoot.classList.toggle('has-movers-tab', show);
+  if (!show && S.activePanel === 'movers') UI.setPanel('actions');
+  if (nav && show && S.activeGoboLabel) {
+    const col = S.goboApplyColor && S.selectedColor != null ? COLORS[S.selectedColor]?.name : '';
+    nav.title = col ? `${S.activeGoboLabel} + ${col}` : S.activeGoboLabel;
+  } else if (nav) nav.title = '';
+  UI.updateMoversSubPanels();
+  UI.renderPanelNav();
+};
+
+UI.setMoversSubPanel = function (key) {
+  if (key !== 'position' && key !== 'gobos') return;
+  S.moversSubPanel = key;
+  UI.updateMoversSubPanels();
+  if (key === 'gobos') UI.renderGobos();
+  else UI.renderMovers();
+};
+
+UI.updateMoversSubPanels = function () {
+  const hasM = touchHasMoverPositionSection();
+  const hasG = touchHasGobosSection();
+  const seg = document.getElementById('moversSubSeg');
+  if (seg) {
+    const posBtn = seg.querySelector('[data-movers-sub="position"]');
+    const goboBtn = seg.querySelector('[data-movers-sub="gobos"]');
+    if (posBtn) posBtn.hidden = !hasM;
+    if (goboBtn) goboBtn.hidden = !hasG;
+    seg.hidden = !(hasM && hasG);
+  }
+  if (!hasM && S.moversSubPanel === 'position') S.moversSubPanel = 'gobos';
+  if (!hasG && S.moversSubPanel === 'gobos') S.moversSubPanel = 'position';
+  if (hasM && !hasG) S.moversSubPanel = 'position';
+  if (hasG && !hasM) S.moversSubPanel = 'gobos';
+
+  document.querySelectorAll('[data-movers-sub-panel]').forEach((el) => {
+    el.hidden = el.dataset.moversSubPanel !== S.moversSubPanel;
+  });
+  seg?.querySelectorAll('[data-movers-sub]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.moversSub === S.moversSubPanel);
+  });
+};
+
 UI.renderGobos = function () {
-  const btn = document.getElementById('btnGobos');
-  const hasGoboChannel = (S.fixtures || []).some((f) => (f.channels || []).some((c) => c.type === 'gobo'));
-  const hasCatalog = Array.isArray(S.goboCatalog) && S.goboCatalog.length > 0;
-  if (!hasCatalog && !hasGoboChannel) {
-    if (btn) btn.style.display = 'none';
+  if (!touchHasGobosSection()) {
+    UI.syncMoversPanelNav();
     return;
   }
-  if (btn) {
-    btn.style.display = '';
-    const col = S.goboApplyColor && S.selectedColor != null ? COLORS[S.selectedColor]?.name : '';
-    const suffix = col ? ` + ${col}` : '';
-    btn.textContent = S.activeGoboLabel ? `◆ ${S.activeGoboLabel}${suffix}` : `◆ Gobos${suffix}`;
-  }
+
+  const hasCatalog = Array.isArray(S.goboCatalog) && S.goboCatalog.length > 0;
 
   const colorHint = document.getElementById('goboColorHint');
   const colorChk = document.getElementById('goboApplyColorCheck');
   if (colorChk) colorChk.checked = !!S.goboApplyColor;
   if (colorHint) {
     colorHint.textContent = S.selectedColor != null && COLORS[S.selectedColor]
-      ? `(${COLORS[S.selectedColor].name}, int ${S.colorIntensity})`
-      : '(pick a color on Colors first)';
+      ? ` · ${COLORS[S.selectedColor].name}`
+      : '';
   }
 
   const chips = document.getElementById('goboTypeChips');
-  if (!chips) return;
+  if (!chips) {
+    UI.syncMoversPanelNav();
+    return;
+  }
   if (!hasCatalog) {
     chips.innerHTML = '';
     renderGoboTargetChips(null);
@@ -481,6 +524,7 @@ UI.renderGobos = function () {
     if (grid) {
       grid.innerHTML = '<div class="scene-empty">Gobo spots on the rig have no wheel map yet. Add slots in Config → Gobo Sets or Fixture Library → Gobos.</div>';
     }
+    UI.syncMoversPanelNav();
     return;
   }
   chips.innerHTML = S.goboCatalog.map((entry) => {
@@ -507,8 +551,13 @@ UI.renderGobos = function () {
   const grid = document.getElementById('goboSlotGrid');
   if (!grid || !entry) {
     if (grid) grid.innerHTML = '<div class="scene-empty">No gobo sets on the rig. Assign wheels under Config → Gobo Sets or Fixture Types → Gobos.</div>';
+    UI.syncMoversPanelNav();
     return;
   }
+  const slotCount = entry.slots.length;
+  const cols = Math.max(4, Math.ceil(slotCount / 2));
+  grid.style.setProperty('--gobo-slot-cols', String(cols));
+
   grid.innerHTML = entry.slots.map((slot) => {
     const active = goboSlotActiveForScope(entry, slot);
     const img = slot.image_url
@@ -526,8 +575,8 @@ UI.renderGobos = function () {
   const goboFocusRow = document.getElementById('goboFocusRow');
   const goboFocusHint = document.getElementById('goboFocusHint');
   const showGoboFocus = goboTargetsOpen() && withGoboFocus.length > 0;
-  if (goboFocusRow) goboFocusRow.style.display = showGoboFocus ? '' : 'none';
-  if (goboFocusHint) goboFocusHint.style.display = showGoboFocus ? '' : 'none';
+  if (goboFocusRow) goboFocusRow.hidden = !showGoboFocus;
+  if (goboFocusHint) goboFocusHint.hidden = !showGoboFocus;
   const goboFocusInp = document.getElementById('goboManualFocus');
   const goboFocusVal = document.getElementById('goboFocusVal');
   if (goboFocusInp && showGoboFocus) {
@@ -543,10 +592,7 @@ UI.renderGobos = function () {
     el.classList.toggle('gobo-slot-disabled', !canApply);
     el.addEventListener('click', () => {
       if (!goboTargetsOpen()) {
-        const hintEl = document.getElementById('goboTargetHint');
-        if (hintEl) {
-          hintEl.textContent = 'Select a fixture (or group) first, then pick a gobo slot.';
-        }
+        UI.showToast('Pick a fixture or group first');
         return;
       }
       Actions.applyGoboCatalogEntry(entry, +el.dataset.idx);
@@ -556,6 +602,7 @@ UI.renderGobos = function () {
       return Favorites.buildGobo(entry, idx);
     });
   });
+  UI.syncMoversPanelNav();
 };
 
 /* ── Mirror ball spin ── */
@@ -572,27 +619,32 @@ UI.renderMirror = function () {
 /* ── Movers ── */
 UI.renderMovers = function () {
   const movers = getMoverFixtures();
-  const btn = document.getElementById('btnMovers');
   if (!movers.length) {
-    if (btn) btn.style.display = 'none';
+    UI.syncMoversPanelNav();
     return;
   }
-  if (btn) btn.style.display = '';
 
   const chips = document.getElementById('moverChips');
-  chips.innerHTML = movers.map((f) => {
-    const sel = S.selectedMovers.size === 0 || S.selectedMovers.has(f.id) ? ' active' : '';
-    return '<button class="chip' + sel + '" data-fid="' + f.id + '">' + esc(f.name) + '</button>';
-  }).join('');
+  if (!chips) return;
+  const allActive = S.selectedMovers.size === 0 ? ' active' : '';
+  chips.innerHTML = '<button type="button" class="chip' + allActive + '" data-fid="all">All</button>'
+    + movers.map((f) => {
+      const sel = S.selectedMovers.has(f.id) ? ' active' : '';
+      return '<button type="button" class="chip' + sel + '" data-fid="' + f.id + '">' + esc(f.name) + '</button>';
+    }).join('');
   chips.querySelectorAll('.chip').forEach((el) => {
     el.addEventListener('click', () => {
+      if (el.dataset.fid === 'all') {
+        S.selectedMovers = new Set();
+        UI.renderMovers();
+        return;
+      }
       const fid = +el.dataset.fid;
       if (S.selectedMovers.size === 0) {
-        // "All" implied — switch to explicit selection of just this one
         S.selectedMovers = new Set([fid]);
       } else if (S.selectedMovers.has(fid)) {
         S.selectedMovers.delete(fid);
-        if (S.selectedMovers.size === 0) S.selectedMovers = new Set(); // back to all
+        if (S.selectedMovers.size === 0) S.selectedMovers = new Set();
       } else {
         S.selectedMovers.add(fid);
       }
@@ -601,6 +653,7 @@ UI.renderMovers = function () {
   });
 
   const grid = document.getElementById('moverPresetGrid');
+  if (!grid) return;
   grid.innerHTML = S.moverPresets.length
     ? S.moverPresets.map((p) =>
         '<button class="preset-btn" data-pid="' + p.id + '">' +
@@ -609,12 +662,13 @@ UI.renderMovers = function () {
   const focusRow = document.getElementById('moverFocusRow');
   const focusHint = document.getElementById('moverFocusHint');
   const withFocus = moversWithFocusChannel(movers);
-  if (focusRow) focusRow.style.display = withFocus.length ? '' : 'none';
+  if (focusRow) focusRow.hidden = !withFocus.length;
   if (focusHint) {
-    focusHint.style.display = withFocus.length ? '' : 'none';
+    focusHint.hidden = !withFocus.length;
     if (withFocus.length) {
-      focusHint.textContent = 'Focus (venue): saved per mover — overrides sequences until cleared. '
-        + (S.selectedMovers.size ? 'Applies to selected chips.' : 'Applies to all movers.');
+      focusHint.textContent = S.selectedMovers.size
+        ? 'Focus applies to selected fixtures.'
+        : 'Focus applies to all movers.';
     }
   }
   const focusInp = document.getElementById('manualFocus');
@@ -636,6 +690,7 @@ UI.renderMovers = function () {
       return Favorites.buildMoverPreset(p);
     });
   });
+  UI.syncMoversPanelNav();
 };
 
 /* ── Sliders / Lights modal ── */
@@ -936,6 +991,11 @@ UI.setPanel = function (key) {
     el.classList.toggle('active', el.dataset.panel === key);
   });
   if (key === 'favorites') UI.renderFavorites();
+  if (key === 'movers') {
+    UI.updateMoversSubPanels();
+    UI.renderMovers();
+    UI.renderGobos();
+  }
 };
 
 UI.renderPanelNav = function () {
@@ -944,10 +1004,12 @@ UI.renderPanelNav = function () {
   const colorActive = S.selectedColor !== null;
   document.querySelectorAll('.panel-nav-btn').forEach((el) => {
     const p = el.dataset.panel;
+    const goboLive = S.activeGoboLabel || Object.keys(S.goboOverrideByFixture || {}).length > 0;
     el.classList.toggle('has-activity',
       (p === 'effects' && fxRunning) ||
       (p === 'scenes' && sceneActive) ||
-      (p === 'colors' && colorActive));
+      (p === 'colors' && colorActive) ||
+      (p === 'movers' && goboLive));
   });
 };
 

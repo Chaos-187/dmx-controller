@@ -192,17 +192,11 @@ function moverHoldAxis(channelType, axis, channelCtx) {
 /** Default seconds for one full pan/tilt cycle when running live QA effects. */
 const MOVER_DEFAULT_SEC_PER_CYCLE = 24;
 
-/** Phase 0–1 for repeating mover FX; progress is in cycle units (may be >1 over a long cue). */
-function moverCycle01(progress, params, data) {
-  const speed = Math.max(0.05, Number(params.speed ?? data.speed ?? 1) || 1);
-  const p = Number(progress) || 0;
-  return ((p * speed) % 1 + 1) % 1;
-}
-
 /** Convert live elapsed time (seconds) to slow cycle count for movers. */
 function moverProgressFromElapsedSeconds(elapsedSec, params, data) {
   const speed = Math.max(0.05, Number(params.speed ?? data.speed ?? 1) || 1);
-  const secPerCycle = Number(params.seconds_per_cycle ?? data.seconds_per_cycle ?? MOVER_DEFAULT_SEC_PER_CYCLE) / speed;
+  const ptRate = Math.max(0.04, Number(params._moverPanTiltSpeedRate ?? 1) || 1);
+  const secPerCycle = Number(params.seconds_per_cycle ?? data.seconds_per_cycle ?? MOVER_DEFAULT_SEC_PER_CYCLE) / (speed * ptRate);
   return elapsedSec / Math.max(0.5, secPerCycle);
 }
 
@@ -249,9 +243,10 @@ function multicellMasterOutput(channelType, baseValues, data, params) {
 
 /** Fixture-wide control channels — not per-cell RGB/white segments. */
 const GLOBAL_MASTER_CHANNEL_TYPES = new Set([
-  'dimmer', 'strobe', 'speed', 'macro', 'other', 'reset',
+  'dimmer', 'dimmer_fine', 'strobe', 'speed', 'fixture_speed', 'macro', 'other', 'reset',
   'pan', 'pan_fine', 'tilt', 'tilt_fine',
-  'gobo', 'gobo_rotation', 'color_wheel', 'focus', 'zoom', 'prism',
+  'gobo', 'gobo_rotation', 'gobo_rotation_fine', 'color_wheel', 'color_wheel_fine',
+  'focus', 'focus_fine', 'zoom', 'prism',
   'smoke', 'atmosphere', 'motor',
 ]);
 
@@ -264,15 +259,33 @@ function hasShutterStrobeChannel(ch) {
   return ch.type === 'strobe' && Array.isArray(ch.ranges) && ch.ranges.some(r => r.type === 'shutter_open');
 }
 
-/** Resolve pan/tilt or movement speed channel (MAC Krypton etc. may use non-standard typing). */
+/** Pan/tilt movement speed (MAC 250 Krypton ch.13 — not ch.14 fixture/effect speed). */
 function findMoverSpeedChannel(channels) {
   if (!channels?.length) return null;
+  const byPanTiltName = channels.find((c) => {
+    const n = String(c.name || '').toLowerCase();
+    return /\bpan\b/.test(n) && /\btilt\b/.test(n) && /\bspeed\b/.test(n);
+  });
+  if (byPanTiltName) return byPanTiltName;
   const byType = channels.find((c) => c.type === 'speed');
   if (byType) return byType;
   return channels.find((c) => {
+    if (c.type === 'fixture_speed') return false;
     const n = String(c.name || '').toLowerCase();
-    return /\b(pan\s*\/?\s*tilt\s*speed|tilt\s*speed|pan\s*speed|movement\s*speed|pt\s*speed)\b/.test(n)
-      || n === 'speed';
+    if (/\b(dimmer|focus|color|gobo|prism|effect|fixture)\b/.test(n) && /\bspeed\b/.test(n)) return false;
+    return /\b(tilt\s*speed|pan\s*speed|movement\s*speed|pt\s*speed)\b/.test(n) || n === 'speed';
+  }) || null;
+}
+
+/** MAC 250 Krypton ch.14 — dimmer/focus/color/gobo/prism tracking speed. */
+function findFixtureEffectSpeedChannel(channels) {
+  if (!channels?.length) return null;
+  const byType = channels.find((c) => c.type === 'fixture_speed');
+  if (byType) return byType;
+  return channels.find((c) => {
+    const n = String(c.name || '').toLowerCase();
+    return /\bfixture\s*settings\b/.test(n)
+      || (/\bspeed\b/.test(n) && /\b(dimmer|focus|color|gobo|prism|effect|fixture)\b/.test(n));
   }) || null;
 }
 
@@ -281,10 +294,53 @@ function isMoverSpeedChannel(ch, channels) {
   return !!(speedCh && ch && speedCh.dmx_address === ch.dmx_address);
 }
 
-/** Playback rate multiplier from hardware speed DMX (0 = fastest … 255 = slowest). */
+/**
+ * Playback rate multiplier from touch / hardware speed (0 = fastest … 255 = slowest).
+ * Aggressive curve so the touch slider clearly changes move speed on stage.
+ */
 function moverHardwareSpeedRateFromDmx(dmx) {
   const t = Math.max(0, Math.min(255, Math.round(+dmx))) / 255;
-  return 0.35 + (2.0 - 0.35) * (1 - t);
+  const inv = 1 - t;
+  return 0.04 + Math.pow(inv, 2.15) * 2.85;
+}
+
+/**
+ * Touch slider 0=fast … 255=slow (logical). MAC 250 Krypton Ch16: DMX 3=fast, 245=slow
+ * (3–245 band); 0–2 and 246+ are tracking/blackout — map in mapValueToRange / server.
+ */
+function moverTouchSpeedSliderToDmx(slider, speedCh) {
+  const logical = Math.max(0, Math.min(255, Math.round(+slider)));
+  if (!speedCh) return logical;
+  return logical;
+}
+
+/** Widest speed range on a channel (e.g. MAC Ch16: 3–245), skipping tiny tracking slots. */
+function primarySpeedRangeForChannel(channel, rangeType = 'speed') {
+  if (!channel?.ranges?.length) return null;
+  const typed = channel.ranges.filter((r) => r.type === rangeType);
+  return typed.reduce((best, r) => {
+    const span = r.max - r.min;
+    if (span < 10) return best;
+    if (!best || span > best.max - best.min) return r;
+    return best;
+  }, null);
+}
+
+/** Logical touch slider → DMX in the fixture’s main fast→slow band (before invert). */
+function moverPanTiltSpeedSliderToDmx(slider, speedCh) {
+  const logical = moverTouchSpeedSliderToDmx(slider, speedCh);
+  if (!speedCh) return logical;
+  const band = primarySpeedRangeForChannel(speedCh, 'speed');
+  if (!band) return logical;
+  return Math.round(band.min + (logical / 255) * (band.max - band.min));
+}
+
+/** Phase 0–1 for repeating mover FX; progress is in cycle units (may be >1 over a long cue). */
+function moverCycle01(progress, params, data) {
+  const speed = Math.max(0.05, Number(params.speed ?? data.speed ?? 1) || 1);
+  const ptRate = Math.max(0.04, Number(params._moverPanTiltSpeedRate ?? 1) || 1);
+  const p = Number(progress) || 0;
+  return (((p * speed * ptRate) % 1) + 1) % 1;
 }
 
 function getShutterRangeDmxValue(ch, rangeType, fallback = 0) {
@@ -1916,8 +1972,12 @@ module.exports = {
   GLOBAL_MASTER_CHANNEL_TYPES,
   hasShutterStrobeChannel,
   findMoverSpeedChannel,
+  findFixtureEffectSpeedChannel,
   isMoverSpeedChannel,
   moverHardwareSpeedRateFromDmx,
+  moverTouchSpeedSliderToDmx,
+  moverPanTiltSpeedSliderToDmx,
+  primarySpeedRangeForChannel,
   getShutterOpenDmxValue,
   getShutterOffDmxValue,
   mapShutterStrobeValue,

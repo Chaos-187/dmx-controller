@@ -44,12 +44,12 @@ function showEmpty(el, msg, cols) {
 //  Constants
 // ═══════════════════════════════════════════════════════════════
 const CHANNEL_TYPES = [
-  'dimmer','red','green','blue','white','amber','uv',
+  'dimmer','dimmer_fine','red','green','blue','white','amber','uv',
   'pan','pan_fine','tilt','tilt_fine',
-  'speed','strobe','gobo','gobo_rotation','color_wheel',
-  'prism','focus','zoom','frost','smoke','atmosphere','macro',
+  'speed','fixture_speed','strobe','gobo','gobo_rotation','gobo_rotation_fine','color_wheel','color_wheel_fine',
+  'prism','focus','focus_fine','zoom','frost','smoke','atmosphere','macro',
   'motor','motor_stop','motor_cw','motor_ccw',
-  'shutter_open','shutter_off',
+  'shutter_open','shutter_off','lamp_on','lamp_off','reset',
   'other'
 ];
 const CATEGORY_LABELS = {
@@ -5631,7 +5631,8 @@ function renderChannelsEditor() {
         <div class="range-actions">
           <button type="button" class="btn btn-secondary btn-sm range-add" data-chidx="${i}">+ Add</button>
           ${ranges.length > 0 ? `<button type="button" class="btn btn-secondary btn-sm range-add" data-chidx="${i}" data-action="clear" style="color:var(--danger)">Clear</button>` : ''}
-        </div>`;
+        </div>
+        ${(ch.type === 'speed' || ch.type === 'fixture_speed') ? '<p class="form-hint" style="margin:6px 0 0;font-size:11px">Only the main fast→slow band (e.g. 3–245) should use type <code>speed</code>. Use <code>other</code> for tracking, menu, and blackout slots.</p>' : ''}`;
       wrapper.appendChild(rangesWrap);
     }
     ed.appendChild(wrapper);

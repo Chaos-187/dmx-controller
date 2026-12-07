@@ -12,18 +12,26 @@
 const OFL_TYPE_MAP = {
   'Pan':              'pan',
   'Tilt':             'tilt',
+  'PanContinuous':    'pan',
+  'TiltContinuous':   'tilt',
   'Intensity':        'dimmer',
   'ShutterStrobe':    'strobe',
   'StrobeSpeed':      'strobe',
   'StrobeDuration':   'strobe',
+  'LampPower':        'strobe',
   'PanTiltSpeed':     'speed',
   'Speed':            'speed',
-  'EffectSpeed':      'speed',
+  /** MAC 250 Krypton ch.14 — wheel/effect tracking speed (not pan/tilt speed). */
+  'EffectSpeed':      'fixture_speed',
+  'EffectRate':       'fixture_speed',
   'SoundSensitivity': 'speed',
   'WheelSlot':        'color_wheel', // overridden per-wheel for gobos
   'WheelRotation':    'color_wheel',
+  'WheelSpin':        'color_wheel',
+  'WheelRandom':      'color_wheel',
   'WheelShake':       'color_wheel',
   'WheelSlotRotation':'gobo_rotation',
+  'GoboShake':        'gobo',
   'Prism':            'prism',
   'PrismRotation':    'prism',
   'Focus':            'focus',
@@ -43,7 +51,8 @@ const OFL_TYPE_MAP = {
   'EffectParameter':  'macro',
   'EffectDuration':   'macro',
   'Generic':          'other',
-  'Maintenance':      'other',
+  'Maintenance':      'reset',
+  'FixtureGlobalReset': 'reset',
   'NoFunction':       'other',
   'Rotation':         'motor',
   'IrisEffect':       'other',
@@ -101,26 +110,38 @@ const OFL_CATEGORY_MAP = {
  * @returns {string} Internal channel type
  */
 function resolveChannelType(channelName, channelDef, wheels) {
+  const nameType = guessTypeFromName(channelName);
   if (!channelDef || !channelDef.capabilities) {
     // Single capability channels (singleCapability: true) may not have dmxRange
     if (channelDef && channelDef.singleCapability && channelDef.capabilities) {
-      return resolveCapabilityType(channelDef.capabilities[0], channelName, wheels);
+      const t = resolveCapabilityType(channelDef.capabilities[0], channelName, wheels);
+      return t !== 'other' ? t : nameType;
     }
-    return guessTypeFromName(channelName);
+    return nameType;
   }
 
   // Find the most significant capability (skip NoFunction)
   const meaningful = channelDef.capabilities.filter(c => c.type !== 'NoFunction');
-  if (meaningful.length === 0) return 'other';
+  if (meaningful.length === 0) return nameType;
 
   // If all meaningful capabilities are the same type, use that
   const types = [...new Set(meaningful.map(c => c.type))];
   if (types.length === 1) {
-    return resolveCapabilityType(meaningful[0], channelName, wheels);
+    const t = resolveCapabilityType(meaningful[0], channelName, wheels);
+    return t !== 'other' ? t : nameType;
   }
 
-  // Mixed types — check for primary capability (first or largest range)
-  return resolveCapabilityType(meaningful[0], channelName, wheels);
+  // Mixed types (e.g. MAC Krypton prism + macros on one channel)
+  const n = String(channelName).toLowerCase();
+  if (/\bprism\b/.test(n)) {
+    const prismCap = meaningful.find((c) => c.type === 'Prism' || c.type === 'PrismRotation');
+    if (prismCap) return 'prism';
+  }
+  if (/\bshutter\b/.test(n) || /\bmaintenance\b/.test(n) || /\blamp\b/.test(n)) {
+    return 'strobe';
+  }
+  const t = resolveCapabilityType(meaningful[0], channelName, wheels);
+  return t !== 'other' ? t : nameType;
 }
 
 /**
@@ -134,14 +155,54 @@ function resolveCapabilityType(cap, channelName, wheels) {
     return COLOR_TYPE_MAP[cap.color] || 'other';
   }
 
+  if (cap.type === 'Maintenance' || cap.type === 'FixtureGlobalReset') {
+    const note = `${cap.comment || ''} ${cap.helpWanted || ''}`.toLowerCase();
+    if (/lamp\s*on/.test(note)) return 'strobe';
+    if (/lamp\s*off/.test(note)) return 'strobe';
+    return 'strobe';
+  }
+
   // WheelSlot / WheelRotation — check if it's a gobo wheel
-  if (cap.type === 'WheelSlot' || cap.type === 'WheelRotation' || cap.type === 'WheelShake') {
+  if (cap.type === 'WheelSlot' || cap.type === 'WheelRotation' || cap.type === 'WheelShake'
+    || cap.type === 'WheelSpin' || cap.type === 'GoboShake') {
     const wheelName = cap.wheel || channelName;
     if (isGoboWheel(wheelName, wheels)) return 'gobo';
     return 'color_wheel';
   }
 
-  return OFL_TYPE_MAP[cap.type] || 'other';
+  let mapped = OFL_TYPE_MAP[cap.type] || 'other';
+  if (mapped === 'fixture_speed' || mapped === 'speed') {
+    mapped = refineSpeedChannelType(channelName, mapped);
+  }
+  return mapped;
+}
+
+/** Pan/tilt speed (ch.13) vs fixture/effect tracking speed (ch.14 on MAC 250 Krypton). */
+function refineSpeedChannelType(channelName, fallback = 'speed') {
+  const n = String(channelName || '').toLowerCase();
+  if (/\bpan\b/.test(n) && /\btilt\b/.test(n) && /\bspeed\b/.test(n)) return 'speed';
+  if (/\bpt\s*speed\b/.test(n)) return 'speed';
+  if (/\bfixture\s*settings\b/.test(n)) return 'fixture_speed';
+  if (/\bspeed\b/.test(n) && /\b(dimmer|focus|color|gobo|prism|effect|fixture)\b/.test(n)) return 'fixture_speed';
+  return fallback;
+}
+
+function resolveFineChannelType(parentType, fineName) {
+  const n = String(fineName || '').toLowerCase();
+  if (parentType === 'pan') return 'pan_fine';
+  if (parentType === 'tilt') return 'tilt_fine';
+  if (parentType === 'dimmer') return 'dimmer_fine';
+  if (parentType === 'focus') return 'focus_fine';
+  if (parentType === 'color_wheel') return 'color_wheel_fine';
+  if (parentType === 'gobo_rotation') return 'gobo_rotation_fine';
+  if (parentType === 'gobo') return 'gobo_rotation_fine';
+  if (/\bdimmer\b/.test(n) && /\bfine\b/.test(n)) return 'dimmer_fine';
+  if (/\bcolor\b/.test(n) && /\bfine\b/.test(n)) return 'color_wheel_fine';
+  if (/\bfocus\b/.test(n) && /\bfine\b/.test(n)) return 'focus_fine';
+  if (/\bgobo\b/.test(n) && /\brot/.test(n) && /\bfine\b/.test(n)) return 'gobo_rotation_fine';
+  if (/\bpan\b/.test(n) && /\bfine\b/.test(n)) return 'pan_fine';
+  if (/\btilt\b/.test(n) && /\bfine\b/.test(n)) return 'tilt_fine';
+  return 'other';
 }
 
 /**
@@ -178,6 +239,13 @@ function guessTypeFromName(name) {
   if (/\bfocus\b/.test(n)) return 'focus';
   if (/\bzoom\b/.test(n)) return 'zoom';
   if (/\bfrost\b/.test(n)) return 'frost';
+  if (/\bpan\b/.test(n) && /\btilt\b/.test(n) && /\bspeed\b/.test(n)) return 'speed';
+  if (/\bfixture\s*settings\b/.test(n)) return 'fixture_speed';
+  if (/\bspeed\b/.test(n) && /\b(dimmer|focus|color|gobo|prism|effect|fixture)\b/.test(n)) return 'fixture_speed';
+  if (/\bdimmer\b/.test(n) && /\bfine\b/.test(n)) return 'dimmer_fine';
+  if (/\bcolor\b/.test(n) && /\bfine\b/.test(n)) return 'color_wheel_fine';
+  if (/\bgobo\b/.test(n) && /\brot/.test(n) && /\bfine\b/.test(n)) return 'gobo_rotation_fine';
+  if (/\bfocus\b/.test(n) && /\bfine\b/.test(n)) return 'focus_fine';
   if (/\bspeed\b/.test(n)) return 'speed';
   if (/\bsmoke\b/.test(n) || /\bfog\b/.test(n) || /\bhaze\b/.test(n)) return 'smoke';
   if (/\bfire\b/.test(n) || /\bflame\b/.test(n) || /\batmosphere\b/.test(n) || /\bpyro\b/.test(n)) return 'atmosphere';
@@ -238,7 +306,19 @@ function buildRanges(capabilities, channelName, wheels) {
     let type = motorRangeType || (baseType === 'motor' ? 'motor_stop' : baseType);
     if (cap.type === 'ShutterStrobe') {
       if (cap.shutterEffect === 'Open' || /^open$/i.test(label)) type = 'shutter_open';
-      else if (cap.shutterEffect === 'Closed' || /^off$/i.test(label)) type = 'shutter_off';
+      else if (cap.shutterEffect === 'Closed' || /^off$/i.test(label) || /^closed$/i.test(label)) type = 'shutter_off';
+    } else if (cap.type === 'Maintenance' || cap.type === 'FixtureGlobalReset') {
+      const lc = `${label} ${cap.comment || ''}`.toLowerCase();
+      if (/lamp\s*on/.test(lc)) type = 'lamp_on';
+      else if (/lamp\s*off/.test(lc)) type = 'lamp_off';
+      else if (/reset/.test(lc)) type = 'reset';
+    } else if (cap.type === 'PanTiltSpeed' || cap.type === 'Speed') {
+      type = refineSpeedChannelType(channelName, 'speed');
+    } else if (cap.type === 'EffectSpeed' || cap.type === 'EffectRate') {
+      type = refineSpeedChannelType(channelName, 'fixture_speed');
+    } else if (cap.type === 'Prism' || cap.type === 'PrismRotation') {
+      if (/macro/i.test(label) && !/prism/i.test(label)) type = 'macro';
+      else type = 'prism';
     }
     return {
       min: cap.dmxRange[0],
@@ -393,11 +473,7 @@ function convertOflMode(fixture, mode) {
     if (fineChannelMap[chName]) {
       const parent = fineChannelMap[chName];
       const parentType = resolveChannelType(parent.parentKey, parent.parentDef, wheels);
-      // Determine fine type
-      let fineType = 'other';
-      if (parentType === 'pan') fineType = 'pan_fine';
-      else if (parentType === 'tilt') fineType = 'tilt_fine';
-      else fineType = 'other'; // fine channels for other types don't have a special mapping
+      const fineType = resolveFineChannelType(parentType, chName);
 
       channels.push({
         channel_number: channelNumber,
@@ -414,7 +490,10 @@ function convertOflMode(fixture, mode) {
 
     // Regular channel
     const chDef = availableChannels[chName];
-    const type = resolveChannelType(chName, chDef, wheels);
+    let type = resolveChannelType(chName, chDef, wheels);
+    if (type === 'speed' || type === 'fixture_speed') {
+      type = refineSpeedChannelType(chName, type);
+    }
     const capabilities = chDef ? chDef.capabilities : null;
     const ranges = buildRanges(capabilities, chName, wheels);
 
@@ -606,6 +685,14 @@ const INTERNAL_TYPE_TO_OFL = {
   pan_fine: 'Pan',
   tilt_fine: 'Tilt',
   speed: 'Speed',
+  fixture_speed: 'EffectSpeed',
+  dimmer_fine: 'Intensity',
+  color_wheel_fine: 'WheelSlot',
+  focus_fine: 'Focus',
+  gobo_rotation_fine: 'WheelSlotRotation',
+  reset: 'Maintenance',
+  lamp_on: 'Maintenance',
+  lamp_off: 'Maintenance',
   motor: 'Rotation',
   motor_stop: 'NoFunction',
   motor_cw: 'Rotation',

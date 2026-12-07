@@ -74,6 +74,7 @@ const {
   findMoverSpeedChannel,
   isMoverSpeedChannel,
   moverHardwareSpeedRateFromDmx,
+  moverPanTiltSpeedSliderToDmx,
 } = require('./effects-engine');
 
 // ─── Authentication Helpers ─────────────────────────────────────────────────
@@ -1425,6 +1426,7 @@ const {
   resolveGoboDmxFromPayload,
   resolveGoboExtrasFromPayload,
   prismDmxForGoboApply,
+  mapPrismChannelDmx,
   fixtureHasGobo,
   fixtureMatchesGoboTarget,
   colorHexToRgb,
@@ -1472,7 +1474,8 @@ function applyGoboConfigPreviewToDmx(fixtures, { slot_index, slot, aim_only }) {
     const u = fix.universe;
     if (!channelUpdates[u]) channelUpdates[u] = {};
     let v = Math.max(0, Math.min(255, Math.round(+raw)));
-    v = mapValueToRange(v, ch, rangeType || ch.type);
+    if (ch.type === 'prism') v = mapPrismChannelDmx(v, ch);
+    else v = mapValueToRange(v, ch, rangeType || ch.type);
     if (ch.type === 'dimmer') v = applyMasterDimmer(v, ch.type);
     channelUpdates[u][ch.dmx_address] = applyInvert(v, ch);
   };
@@ -1504,7 +1507,7 @@ function applyGoboConfigPreviewToDmx(fixtures, { slot_index, slot, aim_only }) {
         put(fix, rotCh, extras.gobo_rotation, 'gobo_rotation');
       }
       const prismCh = fix.channels.find((c) => c.type === 'prism');
-      if (prismCh) put(fix, prismCh, prismDmxForGoboApply(extras), 'prism');
+      if (prismCh) put(fix, prismCh, prismDmxForGoboApply(extras, prismCh), 'prism');
       if (extras.focus != null) {
         const focusCh = fix.channels.find((c) => c.type === 'focus');
         put(fix, focusCh, extras.focus, 'focus');
@@ -3364,10 +3367,24 @@ app.post('/api/touch/gobo', (req, res) => {
     group_id: group_id != null ? +group_id : undefined,
     fixture_ids: Array.isArray(fixture_ids) ? fixture_ids.map(normalizeFixtureId) : undefined,
   };
-  const { gobo_rotation, prism, focus } = req.body || {};
-  const payload = { slot_index, dmx_start, dmx_value, slot_label, gobo_rotation, prism, focus };
+  const { gobo_rotation, prism, focus, _inlineExtras } = req.body || {};
   const sampleFix = getFixtureChannelMapCached().find((f) => fixtureMatchesGoboTarget(f, target));
   if (!sampleFix) return res.status(400).json({ error: 'No matching fixtures with a gobo channel' });
+  const mapSlot = slot_index != null ? sampleFix.gobo_wheel_map?.[slot_index] : null;
+  const useInlineExtras = _inlineExtras === true
+    || gobo_rotation !== undefined
+    || prism !== undefined
+    || focus !== undefined;
+  const payload = {
+    slot_index,
+    dmx_start,
+    dmx_value,
+    slot_label,
+    gobo_rotation: gobo_rotation !== undefined ? gobo_rotation : (useInlineExtras ? mapSlot?.gobo_rotation : undefined),
+    prism: prism !== undefined ? prism : (useInlineExtras ? mapSlot?.prism : undefined),
+    focus: focus !== undefined ? focus : (useInlineExtras ? mapSlot?.focus : undefined),
+    _inlineExtras: useInlineExtras,
+  };
   const resolvedDmx = resolveGoboDmxFromPayload(sampleFix, payload);
   if (resolvedDmx == null) return res.status(400).json({ error: 'Could not resolve gobo DMX (set slot or dmx value)' });
 
@@ -3382,9 +3399,10 @@ app.post('/api/touch/gobo', (req, res) => {
       dmx_value: resolvedDmx,
       slot_index,
       slot_label: slot_label || (sampleFix.gobo_wheel_map?.[slot_index]?.label),
-      gobo_rotation,
-      prism,
-      focus,
+      gobo_rotation: payload.gobo_rotation,
+      prism: payload.prism,
+      focus: payload.focus,
+      _inlineExtras: payload._inlineExtras,
       color: resolvedColor || undefined,
     }, { mode: 'on', key: `touch-gobo-${gobo_set_id || fixture_type_id || 'all'}-${resolvedDmx}` });
   } catch (e) {
@@ -3468,16 +3486,18 @@ app.post('/api/touch/mover-position', (req, res) => {
       if (ch.type === 'tilt' && hasTilt) {
         channelUpdates[fix.universe].push({ ch: ch.dmx_address, val: Math.max(0, Math.min(255, Math.round(+tilt))) });
       }
-      if (hasSpeed) {
-        const spd = Math.max(0, Math.min(255, Math.round(+speed)));
-        const fid = normalizeFixtureId(fix.id);
-        touchOverrides.moverSpeedOverrideFixtures.add(fid);
-        touchOverrides.moverSpeedOverrideByFixture.set(fid, { dmx_value: spd });
-        const speedCh = findMoverSpeedChannel(fix.channels);
-        if (speedCh) {
-          const mapped = applyInvert(mapValueToRange(spd, speedCh, 'speed'), speedCh);
-          channelUpdates[fix.universe].push({ ch: speedCh.dmx_address, val: mapped });
-        }
+    }
+    if (hasSpeed) {
+      const spd = Math.max(0, Math.min(255, Math.round(+speed)));
+      const fid = normalizeFixtureId(fix.id);
+      touchOverrides.moverSpeedOverrideFixtures.add(fid);
+      touchOverrides.moverSpeedOverrideByFixture.set(fid, { dmx_value: spd });
+      const speedCh = findMoverSpeedChannel(fix.channels);
+      if (speedCh) {
+        channelUpdates[fix.universe].push({
+          ch: speedCh.dmx_address,
+          val: panTiltSpeedDmxForChannel(spd, speedCh),
+        });
       }
     }
     if (positionTouch) touchOverrides.movementOverrideFixtures.add(fix.id);
@@ -6146,6 +6166,20 @@ function mapValueToRange(value, channel, rangeType) {
     const v = Math.round(value);
     if (channel.ranges.some((r) => v >= r.min && v <= r.max)) return v;
   }
+  if (rangeType === 'speed' || rangeType === 'fixture_speed') {
+    const v = Math.round(value);
+    const typed = channel.ranges.filter((r) => r.type === rangeType);
+    if (typed.some((r) => v >= r.min && v <= r.max)) return v;
+    const primary = typed.reduce((best, r) => {
+      const span = r.max - r.min;
+      if (span < 10) return best;
+      if (!best || span > best.max - best.min) return r;
+      return best;
+    }, null);
+    if (primary) {
+      return Math.round(primary.min + (value / 255) * (primary.max - primary.min));
+    }
+  }
   const range = channel.ranges.find(r => r.type === rangeType);
   if (!range) return value;
   // Map 0-255 logical value to range.min..range.max
@@ -6155,6 +6189,18 @@ function mapValueToRange(value, channel, rangeType) {
 /** Apply channel invert flag (flips 0-255 → 255-0). */
 function applyInvert(value, channel) {
   return channel.invert ? 255 - value : value;
+}
+
+function panTiltSpeedOverrideRate(fixtureId) {
+  const ov = getMoverSpeedTouchOverride(fixtureId);
+  if (ov?.dmx_value == null) return 1;
+  return moverHardwareSpeedRateFromDmx(ov.dmx_value);
+}
+
+function panTiltSpeedDmxForChannel(logicalSlider, speedCh) {
+  if (!speedCh) return Math.max(0, Math.min(255, Math.round(+logicalSlider)));
+  const mapped = moverPanTiltSpeedSliderToDmx(logicalSlider, speedCh);
+  return applyInvert(mapped, speedCh);
 }
 
 /** Scale a value by the master dimmer level. Only applied to intensity/color channels. */
@@ -6481,6 +6527,8 @@ function processSequenceAtTime(deckNum, timeMs, opts = {}) {
     if (!fixMap) continue;
 
     const progress = (timeMs - cue.start_ms) / cue.duration_ms; // 0..1 (movement presets, fades)
+    const panTiltRate = hasMoverSpeedOverride ? panTiltSpeedOverrideRate(fixtureId) : 1;
+    const panTiltProgress = Math.min(1, progress * panTiltRate);
 
     const channelVals = cue.channel_values || {};
     const endVals = cue.end_channel_values;
@@ -6514,7 +6562,8 @@ function processSequenceAtTime(deckNum, timeMs, opts = {}) {
           value = startVal;
         } else if (endVals && endVals[ch.type] !== undefined) {
           const endVal = endVals[ch.type];
-          value = Math.round(startVal + (endVal - startVal) * progress);
+          const fadeT = PAN_TILT.has(ch.type) ? panTiltProgress : progress;
+          value = Math.round(startVal + (endVal - startVal) * fadeT);
         } else {
           value = startVal;
         }
@@ -6586,6 +6635,10 @@ function processSequenceAtTime(deckNum, timeMs, opts = {}) {
             }
           }
           const touchEffectParams = { ...(cue.effect_params || {}), _effectSpeed: touchOverrides.effectSpeed };
+          if (MOVING_HEAD_EFFECT_TYPES.has(effect.type)) {
+            const ptRate = panTiltSpeedOverrideRate(fixtureId);
+            touchEffectParams._moverPanTiltSpeedRate = ptRate;
+          }
           if (_cachedMixerConfig.seqNoStrobes) touchEffectParams.no_strobes = true;
           const withOverride = applyLiveColorOverrideForMulticell(fixMap, effectBaseVals, touchEffectParams);
           effectBaseVals = withOverride.effectBaseVals;
@@ -6625,12 +6678,9 @@ function processSequenceAtTime(deckNum, timeMs, opts = {}) {
           if (fixPositions.length > 0) {
             const totalSteps = fixPositions.length;
             const seqBpmForMove = Math.max(70, Math.min(185, seq.bpm || 120));
-            let moveSweepScale = seqBpmForMove / 120;
-            const speedOv = getMoverSpeedTouchOverride(fixtureId);
-            if (speedOv?.dmx_value != null) {
-              moveSweepScale *= moverHardwareSpeedRateFromDmx(speedOv.dmx_value);
-            }
-            const stepProgress = (progress * totalSteps * moveSweepScale) % totalSteps;
+            const moveSweepScale = seqBpmForMove / 120;
+            const moveProgress = progress * panTiltSpeedOverrideRate(fixtureId);
+            const stepProgress = (moveProgress * totalSteps * moveSweepScale) % totalSteps;
             const stepIdx = Math.floor(stepProgress);
             const linearFrac = stepProgress - stepIdx;
             // Smoothstep easing: decelerate into positions, accelerate out
@@ -6749,6 +6799,9 @@ function processSequenceAtTime(deckNum, timeMs, opts = {}) {
         }
 
         const rigEffectParams = { ...(rigCue.effect_params || {}), _effectSpeed: touchOverrides.effectSpeed };
+        if (MOVING_HEAD_EFFECT_TYPES.has(effect.type)) {
+          rigEffectParams._moverPanTiltSpeedRate = panTiltSpeedOverrideRate(fid);
+        }
         if (_cachedMixerConfig.seqNoStrobes) rigEffectParams.no_strobes = true;
         const withOverride = applyLiveColorOverrideForMulticell(fixMap, effectBaseVals, rigEffectParams);
         effectBaseVals = withOverride.effectBaseVals;
@@ -6875,8 +6928,7 @@ function applyActiveMoverSpeedOverrideToUpdates(channelUpdates) {
     if (!speedCh) continue;
     const u = fix.universe;
     if (!channelUpdates[u]) channelUpdates[u] = {};
-    let val = mapValueToRange(Math.max(0, Math.min(255, Math.round(ov.dmx_value))), speedCh, 'speed');
-    channelUpdates[u][speedCh.dmx_address] = applyInvert(val, speedCh);
+    channelUpdates[u][speedCh.dmx_address] = panTiltSpeedDmxForChannel(ov.dmx_value, speedCh);
   }
 }
 
@@ -6931,7 +6983,7 @@ function applyActiveGoboOverrideToUpdates(channelUpdates) {
     if (prismCh) {
       const u = fix.universe;
       if (!channelUpdates[u]) channelUpdates[u] = {};
-      let val = mapValueToRange(prismDmxForGoboApply(ov), prismCh, 'prism');
+      const val = prismDmxForGoboApply(ov, prismCh);
       channelUpdates[u][prismCh.dmx_address] = applyInvert(val, prismCh);
     }
     if (ov.focus != null) {

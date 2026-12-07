@@ -41,7 +41,8 @@ const S = {
 
   activeSceneId: null,
   activeEffectSlots: {},   // slot → effectId
-  activePanel: 'actions',   // actions | colors | scenes | effects | favorites
+  activePanel: 'actions',   // actions | colors | scenes | movers | effects | favorites
+  moversSubPanel: 'position', // position | gobos (within movers tab)
   fxTab: 'multicell',       // active effect category tab
   fxPaletteMode: 'hsl',    // 'hsl' | 'palette'
   fxPalettePreset: 'hsl',
@@ -194,6 +195,22 @@ function getEnabledFixtures(list) {
 function getMoverFixtures() {
   return S.fixtures.filter((f) =>
     f.channels.some((ch) => ch.type === 'pan') && f.channels.some((ch) => ch.type === 'tilt'));
+}
+
+/** Show Movers nav tab when rig has pan/tilt heads and/or gobo wheels. */
+function touchShowMoversPanel() {
+  return touchHasMoverPositionSection() || touchHasGobosSection();
+}
+
+function touchHasMoverPositionSection() {
+  return getMoverFixtures().length > 0;
+}
+
+function touchHasGobosSection() {
+  const hasGoboChannel = (S.fixtures || []).some((f) =>
+    (f.channels || []).some((c) => c.type === 'gobo'));
+  const hasCatalog = Array.isArray(S.goboCatalog) && S.goboCatalog.length > 0;
+  return hasCatalog || hasGoboChannel;
 }
 
 function getMirrorBallFixtures() {

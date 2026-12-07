@@ -1131,7 +1131,7 @@ function sendGoboToDmx(actionData, activate) {
       if (rotCh) channelUpdates[u][rotCh.dmx_address] = extras.gobo_rotation;
     }
     const prismCh = fix.channels.find((c) => c.type === 'prism');
-    if (prismCh) channelUpdates[u][prismCh.dmx_address] = prismDmxForGoboApply(extras);
+    if (prismCh) channelUpdates[u][prismCh.dmx_address] = prismDmxForGoboApply(extras, prismCh);
     if (extras.focus != null) {
       const focusCh = fix.channels.find((c) => c.type === 'focus');
       if (focusCh) channelUpdates[u][focusCh.dmx_address] = extras.focus;
