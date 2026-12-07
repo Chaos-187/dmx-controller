@@ -40,6 +40,8 @@ const {
 } = require('./effects-engine');
 const {
   resolveGoboDmxFromPayload,
+  resolveGoboExtrasFromPayload,
+  prismDmxForGoboApply,
   fixtureMatchesGoboTarget,
 } = require('./lib/gobo-control');
 
@@ -1080,7 +1082,7 @@ function sendGoboToDmx(actionData, activate) {
       white: Math.max(0, Math.min(255, Math.round(+actionData.color.white || 0))),
     }
     : null;
-  const hasBundledColor = bundledColor && (bundledColor.red || bundledColor.green || bundledColor.blue || bundledColor.white);
+  const hasBundledColor = !!bundledColor;
 
   for (const fix of channelMap) {
     if (!fixtureMatchesGoboTarget(fix, target)) continue;
@@ -1106,12 +1108,16 @@ function sendGoboToDmx(actionData, activate) {
     const slotLabel = actionData.slot_label
       || (actionData.slot_index != null && fix.gobo_wheel_map?.[actionData.slot_index]?.label)
       || null;
+    const extras = resolveGoboExtrasFromPayload(fix, actionData);
     touchOverrides.goboOverrideByFixture.set(fix.id, {
       dmx_value: dmxVal,
       slot_index: actionData.slot_index,
       slot_label: slotLabel,
       label: slotLabel || actionData.slot_label,
       color: hasBundledColor ? bundledColor : null,
+      gobo_rotation: extras.gobo_rotation,
+      prism: extras.prism,
+      focus: extras.focus,
     });
 
     affectedIds.push(fix.id);
@@ -1120,6 +1126,16 @@ function sendGoboToDmx(actionData, activate) {
     if (!channelUpdates[u]) channelUpdates[u] = {};
     const goboCh = fix.channels.find((c) => c.type === 'gobo');
     if (goboCh) channelUpdates[u][goboCh.dmx_address] = dmxVal;
+    if (extras.gobo_rotation != null) {
+      const rotCh = fix.channels.find((c) => c.type === 'gobo_rotation');
+      if (rotCh) channelUpdates[u][rotCh.dmx_address] = extras.gobo_rotation;
+    }
+    const prismCh = fix.channels.find((c) => c.type === 'prism');
+    if (prismCh) channelUpdates[u][prismCh.dmx_address] = prismDmxForGoboApply(extras);
+    if (extras.focus != null) {
+      const focusCh = fix.channels.find((c) => c.type === 'focus');
+      if (focusCh) channelUpdates[u][focusCh.dmx_address] = extras.focus;
+    }
   }
 
   if (affectedIds.length === 0) return affectedIds;

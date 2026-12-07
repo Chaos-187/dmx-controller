@@ -764,6 +764,34 @@ function init() {
     db.exec("ALTER TABLE gobo_set_slots ADD COLUMN color_hex TEXT DEFAULT ''");
     console.log('[DB] Migrated gobo_set_slots: color_hex');
   }
+  try {
+    db.prepare('SELECT gobo_rotation FROM gobo_set_slots LIMIT 1').get();
+  } catch (e) {
+    db.exec('ALTER TABLE gobo_set_slots ADD COLUMN gobo_rotation INTEGER DEFAULT NULL');
+    db.exec('ALTER TABLE gobo_set_slots ADD COLUMN prism INTEGER DEFAULT NULL');
+    console.log('[DB] Migrated gobo_set_slots: gobo_rotation, prism');
+  }
+  try {
+    db.prepare('SELECT gobo_rotation FROM gobo_wheel_slots LIMIT 1').get();
+  } catch (e) {
+    db.exec('ALTER TABLE gobo_wheel_slots ADD COLUMN gobo_rotation INTEGER DEFAULT NULL');
+    db.exec('ALTER TABLE gobo_wheel_slots ADD COLUMN prism INTEGER DEFAULT NULL');
+    console.log('[DB] Migrated gobo_wheel_slots: gobo_rotation, prism');
+  }
+  try {
+    db.prepare('SELECT manufacturer FROM gobo_sets LIMIT 1').get();
+  } catch (e) {
+    db.exec("ALTER TABLE gobo_sets ADD COLUMN manufacturer TEXT DEFAULT ''");
+    db.exec("ALTER TABLE gobo_sets ADD COLUMN model TEXT DEFAULT ''");
+    console.log('[DB] Migrated gobo_sets: manufacturer, model');
+  }
+  try {
+    db.prepare('SELECT focus FROM gobo_set_slots LIMIT 1').get();
+  } catch (e) {
+    db.exec('ALTER TABLE gobo_set_slots ADD COLUMN focus INTEGER DEFAULT NULL');
+    db.exec('ALTER TABLE gobo_wheel_slots ADD COLUMN focus INTEGER DEFAULT NULL');
+    console.log('[DB] Migrated gobo slots: focus');
+  }
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS satellite_devices (
@@ -4198,19 +4226,63 @@ function resolveFixtureGoboSetId(f, groupDefaultByGroupId) {
   return f.type_default_gobo_set_id || null;
 }
 
+function _normGoboSlotDmxExtra(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Math.round(+v);
+  if (Number.isNaN(n)) return null;
+  return Math.max(0, Math.min(255, n));
+}
+
+function _goboSlotRowFromDb(r) {
+  return {
+    dmx_start: r.dmx_start,
+    dmx_end: r.dmx_end,
+    label: r.label,
+    image_url: r.image_url,
+    color_hex: r.color_hex || '',
+    gobo_rotation: r.gobo_rotation != null ? r.gobo_rotation : null,
+    prism: r.prism != null ? r.prism : null,
+    focus: r.focus != null ? r.focus : null,
+  };
+}
+
 function _writeGoboSetSlots(goboSetId, slots) {
   db.prepare('DELETE FROM gobo_set_slots WHERE gobo_set_id = ?').run(goboSetId);
   const ins = db.prepare(
-    'INSERT INTO gobo_set_slots (gobo_set_id, dmx_start, dmx_end, label, image_url, color_hex, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO gobo_set_slots (gobo_set_id, dmx_start, dmx_end, label, image_url, color_hex, gobo_rotation, prism, focus, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   );
   for (let i = 0; i < slots.length; i++) {
     const s = slots[i];
-    ins.run(goboSetId, s.dmx_start, s.dmx_end, s.label || '', s.image_url || '', s.color_hex || '', s.sort_order ?? i);
+    ins.run(
+      goboSetId,
+      s.dmx_start,
+      s.dmx_end,
+      s.label || '',
+      s.image_url || '',
+      s.color_hex || '',
+      _normGoboSlotDmxExtra(s.gobo_rotation),
+      _normGoboSlotDmxExtra(s.prism),
+      _normGoboSlotDmxExtra(s.focus),
+      s.sort_order ?? i,
+    );
   }
 }
 
 function getGoboSets() {
   return db.prepare('SELECT * FROM gobo_sets ORDER BY name').all();
+}
+
+/** Fixture types that use each gobo set as type default (for search / display). */
+function getGoboSetFixtureTypeLinks() {
+  const rows = db.prepare(
+    'SELECT default_gobo_set_id AS gobo_set_id, manufacturer, name FROM fixture_types WHERE default_gobo_set_id IS NOT NULL',
+  ).all();
+  const map = {};
+  for (const r of rows) {
+    if (!map[r.gobo_set_id]) map[r.gobo_set_id] = [];
+    map[r.gobo_set_id].push({ manufacturer: r.manufacturer || '', name: r.name || '' });
+  }
+  return map;
 }
 
 function getGoboSet(id) {
@@ -4222,47 +4294,76 @@ function getGoboSet(id) {
 
 function getGoboSetSlots(goboSetId) {
   return db.prepare(
-    'SELECT id, dmx_start, dmx_end, label, image_url, color_hex, sort_order FROM gobo_set_slots WHERE gobo_set_id = ? ORDER BY sort_order, dmx_start',
-  ).all(goboSetId);
+    'SELECT id, dmx_start, dmx_end, label, image_url, color_hex, gobo_rotation, prism, focus, sort_order FROM gobo_set_slots WHERE gobo_set_id = ? ORDER BY sort_order, dmx_start',
+  ).all(goboSetId).map(_goboSlotRowFromDb);
 }
 
 function getAllGoboSetSlotMaps() {
   const rows = db.prepare(
-    'SELECT gobo_set_id, dmx_start, dmx_end, label, image_url, color_hex FROM gobo_set_slots ORDER BY gobo_set_id, sort_order, dmx_start',
+    'SELECT gobo_set_id, dmx_start, dmx_end, label, image_url, color_hex, gobo_rotation, prism, focus FROM gobo_set_slots ORDER BY gobo_set_id, sort_order, dmx_start',
   ).all();
   const maps = {};
   for (const r of rows) {
     if (!maps[r.gobo_set_id]) maps[r.gobo_set_id] = [];
-    maps[r.gobo_set_id].push({
-      dmx_start: r.dmx_start,
-      dmx_end: r.dmx_end,
-      label: r.label,
-      image_url: r.image_url,
-      color_hex: r.color_hex || '',
-    });
+    maps[r.gobo_set_id].push(_goboSlotRowFromDb(r));
   }
   return maps;
 }
 
-function createGoboSet({ name, notes, slots }) {
+function createGoboSet({ name, notes, manufacturer, model, slots }) {
   if (!name || !String(name).trim()) return { error: 'Name is required' };
-  const r = db.prepare('INSERT INTO gobo_sets (name, notes) VALUES (?, ?)').run(name.trim(), notes || '');
+  const r = db.prepare(
+    'INSERT INTO gobo_sets (name, notes, manufacturer, model) VALUES (?, ?, ?, ?)',
+  ).run(
+    name.trim(),
+    notes || '',
+    manufacturer != null ? String(manufacturer).trim() : '',
+    model != null ? String(model).trim() : '',
+  );
   const id = r.lastInsertRowid;
   if (Array.isArray(slots) && slots.length) _writeGoboSetSlots(id, slots);
   invalidateFixtureChannelMapCache();
   return getGoboSet(id);
 }
 
-function updateGoboSet(id, { name, notes }) {
+function updateGoboSet(id, { name, notes, manufacturer, model }) {
   const existing = db.prepare('SELECT * FROM gobo_sets WHERE id = ?').get(id);
   if (!existing) return null;
-  db.prepare('UPDATE gobo_sets SET name = ?, notes = ? WHERE id = ?').run(
+  db.prepare(
+    'UPDATE gobo_sets SET name = ?, notes = ?, manufacturer = ?, model = ? WHERE id = ?',
+  ).run(
     name !== undefined ? String(name).trim() : existing.name,
     notes !== undefined ? notes : existing.notes,
+    manufacturer !== undefined ? String(manufacturer).trim() : (existing.manufacturer || ''),
+    model !== undefined ? String(model).trim() : (existing.model || ''),
     id,
   );
   invalidateFixtureChannelMapCache();
   return getGoboSet(id);
+}
+
+function duplicateGoboSet(id, { name } = {}) {
+  const src = getGoboSet(id);
+  if (!src) return null;
+  const newName = (name && String(name).trim()) || `${src.name} (copy)`;
+  const slots = (src.slots || []).map((s, i) => ({
+    dmx_start: s.dmx_start,
+    dmx_end: s.dmx_end,
+    label: s.label || '',
+    image_url: s.image_url || '',
+    color_hex: s.color_hex || '',
+    gobo_rotation: s.gobo_rotation,
+    prism: s.prism,
+    focus: s.focus,
+    sort_order: i,
+  }));
+  return createGoboSet({
+    name: newName,
+    notes: src.notes || '',
+    manufacturer: src.manufacturer || '',
+    model: src.model || '',
+    slots,
+  });
 }
 
 function setGoboSetSlots(goboSetId, slots) {
@@ -4314,17 +4415,11 @@ function setFixtureTypeDefaultGoboSet(fixtureTypeId, goboSetId) {
 function getGoboWheelMap(fixtureTypeId) {
   const ft = db.prepare('SELECT default_gobo_set_id FROM fixture_types WHERE id = ?').get(fixtureTypeId);
   if (ft?.default_gobo_set_id) {
-    return getGoboSetSlots(ft.default_gobo_set_id).map((s) => ({
-      dmx_start: s.dmx_start,
-      dmx_end: s.dmx_end,
-      label: s.label,
-      image_url: s.image_url,
-      color_hex: s.color_hex || '',
-    }));
+    return getGoboSetSlots(ft.default_gobo_set_id);
   }
   return db.prepare(
-    'SELECT id, dmx_start, dmx_end, label, image_url FROM gobo_wheel_slots WHERE fixture_type_id = ? ORDER BY sort_order, dmx_start',
-  ).all(fixtureTypeId);
+    'SELECT id, dmx_start, dmx_end, label, image_url, gobo_rotation, prism, focus FROM gobo_wheel_slots WHERE fixture_type_id = ? ORDER BY sort_order, dmx_start',
+  ).all(fixtureTypeId).map(_goboSlotRowFromDb);
 }
 
 /**
@@ -5827,7 +5922,8 @@ module.exports = {
   createLedSmokeMachineFixtureType,
   getColorWheelMap, getAllColorWheelMaps, setColorWheelMap, deleteColorWheelMap,
   getGoboWheelMap, getAllGoboWheelMaps, setGoboWheelMap, deleteGoboWheelMap,
-  getGoboSets, getGoboSet, getGoboSetSlots, createGoboSet, updateGoboSet, setGoboSetSlots, deleteGoboSet,
+  getGoboSets, getGoboSet, getGoboSetSlots, getGoboSetFixtureTypeLinks,
+  createGoboSet, updateGoboSet, duplicateGoboSet, setGoboSetSlots, deleteGoboSet,
   setFixtureTypeDefaultGoboSet, resolveFixtureGoboSetId, getAllGoboSetSlotMaps,
   getFixtures, getFixture, createFixture, createFixtureBatch, updateFixture, deleteFixture, updateFixtureRigPositions,
   getRigElements, createRigElement, updateRigElement, deleteRigElement, bulkUpdateRigElements,

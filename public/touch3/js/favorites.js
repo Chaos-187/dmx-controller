@@ -14,6 +14,11 @@ function favoriteKey(item) {
     case 'action': return 'action:' + p.actionId;
     case 'mover_preset': return 'mover_preset:' + p.presetId;
     case 'fx_palette': return 'fx_palette:' + p.presetKey;
+    case 'gobo': {
+      const ids = (p.fixture_ids || []).slice().sort((a, b) => a - b).join(',');
+      const wheel = p.gobo_set_id != null ? 's' + p.gobo_set_id : 't' + p.fixture_type_id;
+      return 'gobo:' + wheel + ':' + p.slot_index + ':' + ids;
+    }
     default: return item.kind + ':' + (item.label || '');
   }
 }
@@ -117,6 +122,49 @@ Favorites.buildFxPalette = function (key) {
   return { kind: 'fx_palette', label: p.label, payload: { presetKey: key } };
 };
 
+/** Fixture IDs saved on the favorite — current group/fixture pick, else full wheel on that gobo set. */
+function fixtureIdsForGoboFavorite(entry) {
+  if (!entry) return [];
+  const wheel = new Set((entry.fixture_ids || []).map((id) => Number(id)));
+  const resolved = new Set();
+  const focusId = S.goboFocusFixtureId != null ? Number(S.goboFocusFixtureId) : null;
+  if (focusId != null && wheel.has(focusId)) resolved.add(focusId);
+  if (S.goboTargetGroupIds && S.goboTargetGroupIds.size > 0) {
+    for (const f of S.fixtures || []) {
+      if (S.fixtureEnabled[f.id] === false) continue;
+      if (!wheel.has(Number(f.id))) continue;
+      if ((f.group_ids || []).some((gid) => S.goboTargetGroupIds.has(gid))) resolved.add(Number(f.id));
+    }
+  }
+  if (resolved.size > 0) return [...resolved];
+  return [...wheel];
+}
+
+Favorites.buildGobo = function (entry, slotIndex) {
+  if (!entry || slotIndex == null) return null;
+  const slot = (entry.slots || []).find((s) => s.index === slotIndex) || entry.slots?.[slotIndex];
+  if (!slot) return null;
+  const fixture_ids = fixtureIdsForGoboFavorite(entry);
+  if (!fixture_ids.length) return null;
+  const wheelLabel = entry.name || entry.type_name || 'Gobo';
+  const slotLabel = slot.label || ('Slot ' + (slotIndex + 1));
+  let color = null;
+  if (slot.color_hex && /^#[0-9A-Fa-f]{6}$/.test(slot.color_hex)) color = slot.color_hex;
+  return {
+    kind: 'gobo',
+    label: wheelLabel + ' · ' + slotLabel,
+    icon: '◆',
+    color,
+    payload: {
+      gobo_set_id: entry.gobo_set_id != null ? entry.gobo_set_id : undefined,
+      fixture_type_id: entry.gobo_set_id == null ? entry.fixture_type_id : undefined,
+      slot_index: slotIndex,
+      fixture_ids,
+      use_slot_color: true,
+    },
+  };
+};
+
 Favorites.run = function (fav) {
   if (!fav) return;
   const p = fav.payload || {};
@@ -171,6 +219,10 @@ Favorites.run = function (fav) {
       break;
     case 'fx_palette':
       Actions.applyFxPalettePreset(p.presetKey);
+      break;
+    case 'gobo':
+      Actions.applyGoboFavorite(p);
+      UI.renderGobos();
       break;
   }
   UI.renderPanelNav();

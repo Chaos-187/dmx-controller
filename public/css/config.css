@@ -1152,6 +1152,51 @@ textarea.gen-raw-editor {
 .gobo-editor-rows { margin-top: 8px; }
 .gobo-row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
 .gobo-row input[type="number"] { width: 52px; }
+.gobo-row { flex-wrap: wrap; }
+.gobo-slot-block {
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--input-border);
+}
+.gobo-slot-extras {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 6px 12px;
+  margin: 6px 0 0 22px;
+  padding: 8px 10px;
+  background: rgba(0,0,0,.12);
+  border-radius: 6px;
+}
+.gobo-dmx-slider {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+.gobo-dmx-slider-label {
+  flex: 0 0 56px;
+  color: var(--text-dim);
+}
+.gobo-dmx-range {
+  flex: 1;
+  min-width: 60px;
+  accent-color: var(--accent);
+}
+.gobo-dmx-range[data-unset="1"] { opacity: .45; }
+.gobo-dmx-slider-num {
+  flex: 0 0 28px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.gobo-set-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 10px 12px;
+  margin-bottom: 8px;
+}
+#goboSetFilter { width: 100%; }
 .gobo-row input[type="text"] { flex: 1; min-width: 80px; }
 .gobo-remove { background: none; border: none; color: var(--danger); cursor: pointer; font-size: 16px; padding: 2px 6px; }
 

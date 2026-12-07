@@ -134,8 +134,12 @@ Actions.applyMoverPreset = function (presetId, fixtureIds) {
   return post('/api/touch/mover-preset', { presetId, fixtureIds });
 };
 
-Actions.sendMoverPosition = function (fixtureIds, pan, tilt, speed) {
-  return post('/api/touch/mover-position', { fixtureIds, pan, tilt, speed });
+Actions.sendMoverPosition = function (fixtureIds, opts = {}) {
+  const body = { fixtureIds };
+  if (opts.pan !== undefined && opts.pan !== null) body.pan = opts.pan;
+  if (opts.tilt !== undefined && opts.tilt !== null) body.tilt = opts.tilt;
+  if (opts.speed !== undefined && opts.speed !== null) body.speed = opts.speed;
+  return post('/api/touch/mover-position', body);
 };
 
 Actions.clearMovementOverride = function (fixtureIds) {
@@ -260,6 +264,35 @@ Actions.applyGoboCatalogEntry = function (entry, slotIndex) {
 Actions.clearGobo = function () {
   S.activeGoboLabel = null;
   return post('/api/touch/gobo-clear', {});
+};
+
+/** ♥ Favorite — apply gobo only to fixtures saved on the favorite (same wheel / selection). */
+Actions.applyGoboFavorite = function (payload) {
+  if (!payload || payload.slot_index == null) return Promise.resolve();
+  const entry = (S.goboCatalog || []).find((e) => {
+    if (payload.gobo_set_id != null && e.gobo_set_id === +payload.gobo_set_id) return true;
+    if (payload.fixture_type_id != null && e.fixture_type_id === +payload.fixture_type_id) return true;
+    return false;
+  });
+  const fixture_ids = Array.isArray(payload.fixture_ids)
+    ? payload.fixture_ids.map((id) => Number(id)).filter((id) => Number.isFinite(id))
+    : [];
+  if (!fixture_ids.length) return Promise.resolve();
+  const body = {
+    slot_index: payload.slot_index,
+    fixture_ids,
+  };
+  if (payload.gobo_set_id != null) body.gobo_set_id = +payload.gobo_set_id;
+  else if (payload.fixture_type_id != null) body.fixture_type_id = +payload.fixture_type_id;
+  if (payload.use_slot_color !== false && entry) {
+    const color = _goboSlotColor(entry, payload.slot_index);
+    if (color) body.color = color;
+    else if (S.goboApplyColor) {
+      const fallback = _goboColorPayload();
+      if (fallback) body.color = fallback;
+    }
+  }
+  return post('/api/touch/gobo', body);
 };
 
 /** Mirror ball motor: cw | ccw | stop (hold buttons send stop on release). */

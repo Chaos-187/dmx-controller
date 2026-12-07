@@ -135,17 +135,21 @@ function initControls() {
   bindSlider('masterDim', 'masterDimVal', (v) => Actions.setMasterDimmer(v));
 
   // Movers
-  const sendPosition = () => {
-    Actions.sendMoverPosition(
-      getSelectedMovers().map((f) => f.id),
-      +document.getElementById('manualPan').value,
-      +document.getElementById('manualTilt').value,
-      +document.getElementById('manualSpeed').value,
-    );
+  const moverIds = () => getSelectedMovers().map((f) => f.id);
+  const sendPanTilt = () => {
+    Actions.sendMoverPosition(moverIds(), {
+      pan: +document.getElementById('manualPan').value,
+      tilt: +document.getElementById('manualTilt').value,
+    });
   };
-  bindSlider('manualPan', 'panVal', sendPosition);
-  bindSlider('manualTilt', 'tiltVal', sendPosition);
-  bindSlider('manualSpeed', 'speedVal', sendPosition);
+  const sendMoverSpeed = () => {
+    Actions.sendMoverPosition(moverIds(), {
+      speed: +document.getElementById('manualSpeed').value,
+    });
+  };
+  bindSlider('manualPan', 'panVal', sendPanTilt);
+  bindSlider('manualTilt', 'tiltVal', sendPanTilt);
+  bindSlider('manualSpeed', 'speedVal', sendMoverSpeed);
   const sendFocus = () => {
     const targets = moversWithFocusChannel().map((f) => f.id);
     if (!targets.length) return;

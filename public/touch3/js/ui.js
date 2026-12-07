@@ -400,7 +400,7 @@ function renderGoboTargetChips(entry) {
     } else if (open) {
       hint.textContent = 'Applying to selected group(s). Tap All to reset, or tap a fixture for one light.';
     } else {
-      hint.textContent = 'Tap one fixture, then pick a gobo slot. The name under each fixture shows its current gobo.';
+      hint.textContent = 'Tap one fixture (or a group), then pick a gobo slot. Double-tap a slot to save to ♥ Favorites (that wheel\'s lights only).';
     }
   }
 
@@ -550,6 +550,10 @@ UI.renderGobos = function () {
         return;
       }
       Actions.applyGoboCatalogEntry(entry, +el.dataset.idx);
+    });
+    bindFavoriteDblTap(el, () => {
+      const idx = +el.dataset.idx;
+      return Favorites.buildGobo(entry, idx);
     });
   });
 };
@@ -739,7 +743,7 @@ UI.showToast = function (msg) {
 
 const FAV_KIND_LABELS = {
   color: 'Color', effect: 'Effect', scene: 'Scene', action: 'Action',
-  mover_preset: 'Mover', fx_palette: 'Palette',
+  mover_preset: 'Mover', fx_palette: 'Palette', gobo: 'Gobo',
 };
 
 function isFavoriteActive(fav) {
@@ -753,6 +757,13 @@ function isFavoriteActive(fav) {
       return S.activeEffectSlots[effectSlot(eff.type)] === p.effectId;
     }
     case 'fx_palette': return S.fxPalettePreset === p.presetKey;
+    case 'gobo': {
+      if (p.slot_index == null || !Array.isArray(p.fixture_ids)) return false;
+      return p.fixture_ids.some((fid) => {
+        const ov = S.goboOverrideByFixture[fid] || S.goboOverrideByFixture[String(fid)];
+        return ov && ov.slot_index === p.slot_index;
+      });
+    }
     default: return false;
   }
 }
@@ -812,6 +823,7 @@ UI.renderFavPicker = function () {
     { key: 'palettes', label: 'Palettes' },
   ];
   if (S.moverPresets.length) tabDefs.push({ key: 'movers', label: 'Movers' });
+  if ((S.goboCatalog || []).length) tabDefs.push({ key: 'gobos', label: 'Gobos' });
 
   tabs.innerHTML = tabDefs.map((t) =>
     '<button type="button" class="fav-picker-tab' + (S.favPickerTab === t.key ? ' active' : '') +
@@ -867,6 +879,19 @@ UI.renderFavPicker = function () {
       const cls = Favorites.has(item) ? ' is-fav' : '';
       html += '<button type="button" class="fav-picker-item' + cls + '" data-kind="mover_preset" data-pid="' + p.id + '">' + esc(p.name) + '</button>';
     });
+  } else if (tab === 'gobos') {
+    (S.goboCatalog || []).forEach((entry) => {
+      (entry.slots || []).forEach((slot) => {
+        const item = Favorites.buildGobo(entry, slot.index);
+        if (!item) return;
+        const cls = Favorites.has(item) ? ' is-fav' : '';
+        const bg = item.color ? ' style="background:' + item.color + '"' : '';
+        html += '<button type="button" class="fav-picker-item' + cls + '" data-kind="gobo" data-set="' +
+          (entry.gobo_set_id != null ? entry.gobo_set_id : '') + '" data-type="' +
+          (entry.fixture_type_id != null ? entry.fixture_type_id : '') + '" data-slot="' + slot.index + '"' + bg + '>' +
+          esc(item.label) + '</button>';
+      });
+    });
   }
   html += '</div>';
   body.innerHTML = html;
@@ -880,6 +905,14 @@ UI.renderFavPicker = function () {
       else if (el.dataset.kind === 'action') item = Favorites.buildAction(S.touchActions.find((a) => a.id === +el.dataset.aid));
       else if (el.dataset.kind === 'fx_palette') item = Favorites.buildFxPalette(el.dataset.pal);
       else if (el.dataset.kind === 'mover_preset') item = Favorites.buildMoverPreset(S.moverPresets.find((p) => p.id === +el.dataset.pid));
+      else if (el.dataset.kind === 'gobo') {
+        const entry = (S.goboCatalog || []).find((e) => {
+          if (el.dataset.set) return e.gobo_set_id === +el.dataset.set;
+          if (el.dataset.type) return e.fixture_type_id === +el.dataset.type;
+          return false;
+        });
+        item = Favorites.buildGobo(entry, +el.dataset.slot);
+      }
       if (item && Favorites.add(item)) UI.renderFavPicker();
     });
   });

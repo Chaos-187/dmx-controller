@@ -40,6 +40,8 @@ function moverTempoScale(bpm) {
   return REF_BPM / clampBpm(bpm);
 }
 
+const { findMoverSpeedChannel } = require('../effects-engine');
+
 /**
  * Fixture speed channel DMX (0 = fastest, 255 = slowest on most movers including MAC Krypton).
  * Scales with song BPM so BEASTs / spots ease off on slow tracks and snap on fast ones.
@@ -193,7 +195,7 @@ function generateMoverMovement(cues, movers, sections, beats, ctx, moverPresets)
     const fix = movers[mi];
     const existingCue = cues.find(c => c.fixture_id === fix.id);
     const lane = existingCue ? existingCue.lane : mi;
-    const hasSpeed = fix.channels.some(ch => ch.type === 'speed');
+    const hasSpeed = !!findMoverSpeedChannel(fix.channels);
     const gi = moverGroupInfo.get(fix.id);
 
     if (useSections) {

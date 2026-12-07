@@ -1417,17 +1417,44 @@
           <strong>Fixture Library → type → Gobos</strong>.
           Resolution order: fixture → group → type default.
         </p>
+        <div class="form-group" style="margin-bottom:10px">
+          <label for="goboSetFilter">Search</label>
+          <input type="search" id="goboSetFilter" placeholder="Filter by name, make, model, notes, fixture type, slot labels…" autocomplete="off">
+          <span id="goboSetFilterHint" class="config-desc" style="display:block;margin-top:4px;font-size:11px"></span>
+        </div>
         <div style="display:flex;gap:8px;margin-bottom:12px;align-items:center;flex-wrap:wrap">
           <label style="font-size:12px;color:var(--text-dim)">Set</label>
           <select id="goboSetPicker" style="flex:1;min-width:200px;max-width:420px"></select>
           <button type="button" class="btn btn-secondary btn-sm" id="btnNewGoboSet">+ New set</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnDuplicateGoboSet" title="Copy selected set and all slots">Duplicate</button>
           <button type="button" class="btn btn-secondary btn-sm" id="btnDeleteGoboSet" title="Delete selected set">Delete</button>
         </div>
-        <div class="form-group">
-          <label>Name</label>
-          <input type="text" id="goboSetName" placeholder="e.g. MAC Krypton — Gobos">
+        <div class="gobo-set-meta-grid">
+          <div class="form-group">
+            <label>Name</label>
+            <input type="text" id="goboSetName" placeholder="e.g. MAC Krypton — Gobos">
+          </div>
+          <div class="form-group">
+            <label>Manufacturer</label>
+            <input type="text" id="goboSetManufacturer" placeholder="e.g. Martin">
+          </div>
+          <div class="form-group">
+            <label>Model</label>
+            <input type="text" id="goboSetModel" placeholder="e.g. MAC Aura XB">
+          </div>
         </div>
-        <div style="font-size:10px;color:var(--text-dim);margin-bottom:8px">Each slot: DMX start–end, label, optional image, optional <b>color</b> (applied on Touch with that gobo unless cleared).</div>
+        <div class="form-group">
+          <label>Notes</label>
+          <input type="text" id="goboSetNotes" placeholder="Optional — also used when searching">
+        </div>
+        <div style="font-size:10px;color:var(--text-dim);margin-bottom:8px">Each slot: DMX start–end, label, optional image, optional <b>color</b> (Touch). Sliders: <b>Gobo rot</b>, <b>Prism</b>, <b>Focus</b> (× = leave unchanged on apply). Click a slot to preview it live on the rig.</div>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:8px 0">
+          <button type="button" class="btn btn-secondary btn-sm" id="btnGoboSetAim" title="Center pan/tilt and open dimmer (no gobo change)">Aim lights</button>
+          <label style="font-size:12px;display:flex;align-items:center;gap:6px;cursor:pointer">
+            <input type="checkbox" id="goboLivePreviewChk" checked style="accent-color:var(--accent)">
+            Live rig preview <span style="color:var(--text-dim)">(DMX on — updates as you edit a slot)</span>
+          </label>
+        </div>
         <div class="gobo-editor-rows" id="goboSetEditorRows"></div>
         <button type="button" class="btn btn-secondary btn-sm" id="btnGoboSetAddSlot" style="margin-top:8px">+ Add slot</button>
         <div class="form-error" id="goboSetError" style="margin-top:10px"></div>
@@ -1945,7 +1972,14 @@
     <div class="type-tab-pane" id="typeTabGobos" data-tab="gobos">
       <div class="form-group" id="goboWheelGroup" style="background:var(--input-bg);padding:10px 12px;border-radius:6px;border:1px solid var(--input-border)">
         <label>Gobo Wheel Map</label>
-        <div style="font-size:10px;color:var(--text-dim);margin-bottom:8px">Edits this type&apos;s <b>default gobo set</b>. Create or edit shared libraries under <b>Config → Gobo Sets</b>.</div>
+        <div style="font-size:10px;color:var(--text-dim);margin-bottom:8px">Edits this type&apos;s <b>default gobo set</b>. Shared libraries: <b>Config → Gobo Sets</b>.</div>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+          <button type="button" class="btn btn-secondary btn-sm" id="btnGoboTypeAim">Aim lights</button>
+          <label style="font-size:12px;display:flex;align-items:center;gap:6px;cursor:pointer">
+            <input type="checkbox" id="goboTypeLivePreviewChk" checked style="accent-color:var(--accent)">
+            Live rig preview
+          </label>
+        </div>
         <div class="gobo-editor-rows" id="goboEditorRows"></div>
         <button class="btn btn-secondary btn-sm" id="btnAddGoboSlot" type="button">+ Add Gobo</button>
       </div>

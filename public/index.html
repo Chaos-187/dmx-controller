@@ -5779,6 +5779,8 @@ function renderGoboEditor() {
       <input type="text" value="${esc(s.image_url || '')}" data-idx="${i}" data-field="image_url" placeholder="Image URL" style="flex:1;min-width:90px">
       <button type="button" class="btn btn-secondary btn-xs gobo-pick-img" data-idx="${i}" title="Upload image">…</button>
       <input type="file" accept="image/*" class="gobo-file-input" data-idx="${i}" style="display:none">
+      <input type="number" min="0" max="255" value="${s.gobo_rotation != null && s.gobo_rotation !== '' ? s.gobo_rotation : ''}" data-idx="${i}" data-field="gobo_rotation" title="Gobo rotation DMX (optional)" placeholder="Rot" class="gobo-extra-dmx">
+      <input type="number" min="0" max="255" value="${s.prism != null && s.prism !== '' ? s.prism : ''}" data-idx="${i}" data-field="prism" title="Prism DMX (optional)" placeholder="Prism" class="gobo-extra-dmx">
       <button type="button" class="gobo-remove" data-idx="${i}">&times;</button>`;
     container.appendChild(row);
   });
@@ -5789,6 +5791,8 @@ function renderGoboEditor() {
       else if (field === 'dmx_end') goboSlots[idx].dmx_end = Math.max(0, Math.min(255, +el.value));
       else if (field === 'label') goboSlots[idx].label = el.value;
       else if (field === 'image_url') goboSlots[idx].image_url = el.value;
+      else if (field === 'gobo_rotation') goboSlots[idx].gobo_rotation = el.value === '' ? null : Math.max(0, Math.min(255, +el.value));
+      else if (field === 'prism') goboSlots[idx].prism = el.value === '' ? null : Math.max(0, Math.min(255, +el.value));
     });
   });
   container.querySelectorAll('.gobo-pick-img').forEach(btn => {
@@ -5817,7 +5821,7 @@ function renderGoboEditor() {
 
 document.getElementById('btnAddGoboSlot').addEventListener('click', () => {
   const lastEnd = goboSlots.length > 0 ? goboSlots[goboSlots.length - 1].dmx_end + 1 : 0;
-  goboSlots.push({ dmx_start: Math.min(lastEnd, 255), dmx_end: Math.min(lastEnd + 9, 255), label: '' });
+  goboSlots.push({ dmx_start: Math.min(lastEnd, 255), dmx_end: Math.min(lastEnd + 9, 255), label: '', gobo_rotation: null, prism: null });
   renderGoboEditor();
 });
 
@@ -5866,7 +5870,14 @@ async function openTypeModal(typeId) {
     } catch(e) {}
     try {
       const goboData = await fetch(`/api/fixture-types/${typeId}/gobos`).then(r=>r.json());
-      if (Array.isArray(goboData)) goboSlots = goboData.map(s => ({ dmx_start: s.dmx_start, dmx_end: s.dmx_end, label: s.label || '', image_url: s.image_url || '' }));
+      if (Array.isArray(goboData)) goboSlots = goboData.map(s => ({
+        dmx_start: s.dmx_start,
+        dmx_end: s.dmx_end,
+        label: s.label || '',
+        image_url: s.image_url || '',
+        gobo_rotation: s.gobo_rotation != null ? s.gobo_rotation : null,
+        prism: s.prism != null ? s.prism : null,
+      }));
     } catch(e) {}
   } else {
     document.getElementById('typeModalTitle').textContent = 'Add Fixture Type';
@@ -5981,7 +5992,15 @@ document.getElementById('btnSaveType').addEventListener('click', async () => {
   }
   const hasGobo = modes.some(m => m.channels.some(ch => ch.type === 'gobo'));
   if (savedId && hasGobo && goboSlots.length > 0) {
-    const sorted = goboSlots.map((s, i) => ({ dmx_start: s.dmx_start, dmx_end: s.dmx_end, label: s.label, image_url: s.image_url || '', sort_order: i + 1 }));
+    const sorted = goboSlots.map((s, i) => ({
+      dmx_start: s.dmx_start,
+      dmx_end: s.dmx_end,
+      label: s.label,
+      image_url: s.image_url || '',
+      gobo_rotation: s.gobo_rotation != null && s.gobo_rotation !== '' ? s.gobo_rotation : null,
+      prism: s.prism != null && s.prism !== '' ? s.prism : null,
+      sort_order: i + 1,
+    }));
     await fetch(`/api/fixture-types/${savedId}/gobos`, {
       method: 'PUT',
       headers: {'Content-Type':'application/json'},

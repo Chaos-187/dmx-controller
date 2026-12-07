@@ -264,6 +264,29 @@ function hasShutterStrobeChannel(ch) {
   return ch.type === 'strobe' && Array.isArray(ch.ranges) && ch.ranges.some(r => r.type === 'shutter_open');
 }
 
+/** Resolve pan/tilt or movement speed channel (MAC Krypton etc. may use non-standard typing). */
+function findMoverSpeedChannel(channels) {
+  if (!channels?.length) return null;
+  const byType = channels.find((c) => c.type === 'speed');
+  if (byType) return byType;
+  return channels.find((c) => {
+    const n = String(c.name || '').toLowerCase();
+    return /\b(pan\s*\/?\s*tilt\s*speed|tilt\s*speed|pan\s*speed|movement\s*speed|pt\s*speed)\b/.test(n)
+      || n === 'speed';
+  }) || null;
+}
+
+function isMoverSpeedChannel(ch, channels) {
+  const speedCh = findMoverSpeedChannel(channels);
+  return !!(speedCh && ch && speedCh.dmx_address === ch.dmx_address);
+}
+
+/** Playback rate multiplier from hardware speed DMX (0 = fastest … 255 = slowest). */
+function moverHardwareSpeedRateFromDmx(dmx) {
+  const t = Math.max(0, Math.min(255, Math.round(+dmx))) / 255;
+  return 0.35 + (2.0 - 0.35) * (1 - t);
+}
+
 function getShutterRangeDmxValue(ch, rangeType, fallback = 0) {
   if (!Array.isArray(ch.ranges)) return fallback;
   const range = ch.ranges.find(r => r.type === rangeType);
@@ -1892,6 +1915,9 @@ module.exports = {
   COLOR_CHANNELS,
   GLOBAL_MASTER_CHANNEL_TYPES,
   hasShutterStrobeChannel,
+  findMoverSpeedChannel,
+  isMoverSpeedChannel,
+  moverHardwareSpeedRateFromDmx,
   getShutterOpenDmxValue,
   getShutterOffDmxValue,
   mapShutterStrobeValue,
