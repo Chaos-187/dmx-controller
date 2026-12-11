@@ -54,6 +54,7 @@ No manual token copy is required for normal setup.
 | POST | `/tracks/sync` | device token | Upsert track metadata |
 | POST | `/tracks/:id/analysis` | device token | Upload analysis |
 | POST | `/os2l` | device token | Forward deck events |
+| GET | `/satellite/heartbeat` | device token | Link check; hub updates satellite IP/ports |
 
 Approved satellites send:
 
@@ -117,6 +118,18 @@ Use a network share with consistent paths, or accept identity-based matching whe
 - Hub advertises `_dmx-hub._tcp` when satellite mode is enabled (for discovery)
 - Satellite advertises `_os2l._tcp` for VirtualDJ
 - Disable hub `_os2l._tcp` when `hub_os2l_local=0`
+
+## IP address changes (DHCP / Wi‑Fi)
+
+You do **not** need to re-pair when a laptop gets a new LAN address:
+
+| Side | Behavior |
+|------|----------|
+| **Satellite** | Periodically pings the hub; if the saved URL fails, scans `_dmx-hub._tcp` and `hubname.local`, matches your venue by Bonjour name / token, updates the saved hub URL, and resyncs deck state. |
+| **Hub** | Learns the satellite’s current IP from authenticated requests (`/api/hub/satellite/heartbeat`, OS2L forward, sync) and from `_dmx-satellite._tcp` discovery. |
+| **Both** | Re-publish mDNS about every 30s when the advertise adapter’s IP changes. |
+
+Set **Advertise as** to the correct Ethernet/Wi‑Fi adapter in **Config → Network** on the hub so discovery uses the right subnet after VPN or dock changes.
 
 ## npm scripts
 

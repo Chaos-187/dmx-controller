@@ -91,6 +91,19 @@ class HubClient {
     });
   }
 
+  /** Authenticated link check — hub refreshes our LAN IP and returns stable hub identity. */
+  heartbeat({ webPort, os2lPort } = {}) {
+    const params = new URLSearchParams();
+    if (webPort) params.set('web_port', String(webPort));
+    if (os2lPort) params.set('os2l_port', String(os2lPort));
+    const qs = params.toString();
+    const path = `/api/hub/satellite/heartbeat${qs ? `?${qs}` : ''}`;
+    return this.request('GET', path, null, { auth: true }).then((res) => {
+      if (res.ok) this.lastPingAt = Date.now();
+      return res;
+    });
+  }
+
   requestPairing({ deviceId, ip, webPort, os2lPort }) {
     return this.request('POST', '/api/hub/pair/request', {
       device_id: deviceId,

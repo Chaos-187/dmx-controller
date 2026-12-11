@@ -39,7 +39,7 @@ const audioAnalyzer = require('../audio-analyzer');
 const vdjParser = require('../vdj-parser');
 const networkDrives = require('../network-drives');
 const HubClient = require('./lib/hub-client');
-const { HubRegistry, normalizeUrl } = require('./lib/hub-registry');
+const { HubRegistry, normalizeUrl, urlKey } = require('./lib/hub-registry');
 const eventLog = require('./lib/event-log');
 
 eventLog.installConsoleHook();
@@ -196,7 +196,7 @@ const hubConnection = {
   pendingSyncs: new Map(), // filepath → { localTrack, filePath, deckNum }
 };
 
-const RECONNECT_SCAN_MS = 15000;
+const RECONNECT_SCAN_MS = 10000;
 
 function isNetworkError(message) {
   return /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EHOSTUNREACH|ECONNRESET|EPIPE|socket hang up|timed out/i.test(message || '');
@@ -305,6 +305,53 @@ async function resyncHubAfterReconnect() {
   console.log(`[Satellite] Hub resync complete (${items.length} track(s), deck state forwarded)`);
 }
 
+function hubUrlPort(hubUrl) {
+  try {
+    const u = new URL(hubUrl);
+    return parseInt(u.port || '80', 10);
+  } catch {
+    return 80;
+  }
+}
+
+async function probeHubCandidate(baseUrl, active) {
+  const client = new HubClient({
+    baseUrl,
+    token: active.token || '',
+    name: config.satellite_name,
+    deviceId: config.device_id,
+  });
+  const ping = await client.ping();
+  if (!ping.ok) return null;
+  const meta = {
+    hub_url: baseUrl.replace(/\/+$/, ''),
+    name: ping.data?.name || '',
+    bonjour_name: ping.data?.bonjour_name || '',
+    mdns_hostname: (ping.data?.mdns_hostname || '').replace(/\.local$/i, ''),
+  };
+  if (!active.token) return meta;
+  const hb = await client.heartbeat({
+    webPort: config.web_port,
+    os2lPort: config.os2l_port,
+  });
+  if (!hb.ok) return null;
+  if (hb.data?.bonjour_name) meta.bonjour_name = hb.data.bonjour_name;
+  if (hb.data?.name) meta.name = hb.data.name;
+  if (hb.data?.mdns_hostname) meta.mdns_hostname = hb.data.mdns_hostname;
+  return meta;
+}
+
+function hubIdentityMatches(active, candidate) {
+  if (!candidate) return false;
+  if (active.hub_bonjour_name && candidate.bonjour_name) {
+    return active.hub_bonjour_name === candidate.bonjour_name;
+  }
+  if (active.hub_product_name && candidate.name) {
+    return active.hub_product_name === candidate.name;
+  }
+  return false;
+}
+
 async function tryRediscoverActiveHub() {
   const active = getActiveHubEntry();
   if (!active) return false;
@@ -314,36 +361,62 @@ async function tryRediscoverActiveHub() {
   hubConnection.lastDiscoveryAt = now;
 
   console.log(`[Satellite] Hub unreachable at ${active.hub_url} — scanning LAN…`);
+
+  const candidates = [];
+  const seen = new Set([urlKey(active.hub_url)]);
+
+  if (active.hub_mdns_hostname) {
+    const port = hubUrlPort(active.hub_url);
+    const hostUrl = port === 80
+      ? normalizeUrl(`http://${active.hub_mdns_hostname}.local`)
+      : normalizeUrl(`http://${active.hub_mdns_hostname}.local:${port}`);
+    const probed = await probeHubCandidate(hostUrl, active);
+    if (probed) {
+      candidates.push(probed);
+      seen.add(urlKey(probed.hub_url));
+    }
+  }
+
   const found = await discoverHubs();
-  if (!found.length) {
-    console.log('[Satellite] No hubs found on LAN — will retry');
+  for (const item of found) {
+    const key = urlKey(item.hub_url);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const probed = await probeHubCandidate(item.hub_url, active);
+    if (probed) candidates.push({ ...probed, name: probed.name || item.name });
+  }
+
+  if (!candidates.length) {
+    console.log('[Satellite] No reachable hubs on LAN — will retry');
     return false;
   }
 
-  for (const item of found) {
-    const client = new HubClient({
-      baseUrl: item.hub_url,
-      token: active.token,
-      name: config.satellite_name,
-      deviceId: config.device_id,
-    });
-    const res = await client.ping();
-    if (!res.ok) continue;
-
-    const known = hubRegistry.findByUrl(item.hub_url);
-    if (known && known.id !== active.id) continue;
-
-    if (item.hub_url !== active.hub_url) {
-      console.log(`[Satellite] Hub found at ${item.hub_url} (was ${active.hub_url})`);
-      hubRegistry.update(active.id, { hub_url: item.hub_url, name: item.name || active.name });
-      rebuildHubClient();
-      saveConfigFile();
-    }
-    return true;
+  let match = candidates.find((c) => hubIdentityMatches(active, c));
+  if (!match) {
+    match = candidates.find((c) => hubRegistry.findByUrl(c.hub_url)?.id === active.id);
+  }
+  if (!match && candidates.length === 1) {
+    match = candidates[0];
   }
 
-  console.log('[Satellite] Discovered hub(s) on LAN but none responded — will retry');
-  return false;
+  if (!match) {
+    console.log('[Satellite] Hubs on LAN but none matched this pairing — will retry');
+    return false;
+  }
+
+  if (match.hub_url !== active.hub_url) {
+    console.log(`[Satellite] Hub moved to ${match.hub_url} (was ${active.hub_url})`);
+    hubRegistry.update(active.id, { hub_url: match.hub_url, name: match.name || active.name });
+    rebuildHubClient();
+    saveConfigFile();
+  }
+  hubRegistry.setHubInfo(active.id, {
+    hub_product_name: match.name || active.hub_product_name,
+    hub_bonjour_name: match.bonjour_name || active.hub_bonjour_name,
+    hub_mdns_hostname: match.mdns_hostname || active.hub_mdns_hostname,
+  });
+
+  return true;
 }
 
 // ─── State ──────────────────────────────────────────────────────────────────
@@ -1083,20 +1156,40 @@ async function pingHubEntry(hubEntry) {
     ? hub
     : clientForHubEntry(hubEntry);
   const res = await client.ping();
+  let linked = res.ok;
+  let linkError = linked ? null : (res.data?.error || client.lastError);
+
+  if (linked) {
+    hubRegistry.setHubInfo(hubEntry.id, {
+      hub_product_name: res.data?.name || hubEntry.hub_product_name,
+      hub_bonjour_name: res.data?.bonjour_name || hubEntry.hub_bonjour_name,
+      hub_mdns_hostname: (res.data?.mdns_hostname || hubEntry.hub_mdns_hostname || '').replace(/\.local$/i, ''),
+    });
+    if (hubEntry.token && hubEntry.pair_status === 'approved') {
+      const hb = await client.heartbeat({
+        webPort: config.web_port,
+        os2lPort: config.os2l_port,
+      });
+      if (!hb.ok) {
+        linked = false;
+        linkError = hb.data?.error || client.lastError || 'Heartbeat failed';
+        client.connected = false;
+        client.lastError = linkError;
+      }
+    }
+  }
+
   hubRegistry.setRuntime(hubEntry.id, {
-    connected: res.ok,
-    last_error: res.ok ? null : (res.data?.error || client.lastError),
-    last_seen_at: res.ok ? Date.now() : null,
+    connected: linked,
+    last_error: linkError,
+    last_seen_at: linked ? Date.now() : null,
     hub_product_name: res.data?.name || hubEntry.hub_product_name,
   });
-  if (res.ok && res.data?.name) {
-    hubRegistry.setHubInfo(hubEntry.id, { hub_product_name: res.data.name });
-  }
   if (hubEntry.id === hubRegistry.activeHubId) {
-    state.hub_connected = res.ok;
-    state.hub_last_error = res.ok ? null : (res.data?.error || client.lastError);
+    state.hub_connected = linked;
+    state.hub_last_error = linkError;
   }
-  return res;
+  return { ...res, ok: linked };
 }
 
 async function pairHubEntry(hubEntry) {
@@ -1201,17 +1294,24 @@ async function runPairingLoop() {
   setTimeout(runPairingLoop, config.pair_interval_ms);
 }
 
-try {
-  const bonjour = new Bonjour();
+let satBonjour = null;
+let lastSatAdvertiseIp = null;
+
+function publishSatelliteMdns() {
   const bonjourName = brand.getSatelliteBonjourName(config.satellite_name);
-  bonjour.publish({
+  if (satBonjour) {
+    try { satBonjour.destroy(); } catch { /* ignore */ }
+    satBonjour = null;
+  }
+  satBonjour = new Bonjour();
+  satBonjour.publish({
     name: bonjourName,
     type: 'os2l',
     protocol: 'tcp',
     port: config.os2l_port,
     txt: { role: 'thaluxis_satellite', txtvers: '1', product: 'Thaluxis Satellite' },
   });
-  bonjour.publish({
+  satBonjour.publish({
     name: bonjourName,
     type: 'dmx-satellite',
     protocol: 'tcp',
@@ -1226,6 +1326,27 @@ try {
     },
   });
   console.log(`[Thaluxis Satellite] mDNS: _os2l._tcp :${config.os2l_port}, _dmx-satellite._tcp :${config.web_port}`);
+}
+
+function startSatelliteNetworkWatch() {
+  lastSatAdvertiseIp = getLocalIp();
+  setInterval(() => {
+    const ip = getLocalIp();
+    if (!ip || ip === lastSatAdvertiseIp) return;
+    const prev = lastSatAdvertiseIp;
+    lastSatAdvertiseIp = ip;
+    console.log(`[Satellite] LAN address changed ${prev} → ${ip} — refreshing mDNS`);
+    try {
+      publishSatelliteMdns();
+    } catch (e) {
+      console.warn(`[Satellite] mDNS refresh failed: ${e.message}`);
+    }
+  }, 30000);
+}
+
+try {
+  publishSatelliteMdns();
+  startSatelliteNetworkWatch();
 } catch (e) {
   console.warn(`[Thaluxis Satellite] mDNS registration failed: ${e.message}`);
 }
@@ -1239,7 +1360,7 @@ async function hubPingLoop() {
     if (hubEntry.id === hubRegistry.activeHubId) activeConnected = res.ok;
   }
 
-  if (active && !activeConnected && isNetworkError(state.hub_last_error || hub.lastError)) {
+  if (active && !activeConnected) {
     const relocated = await tryRediscoverActiveHub();
     if (relocated) {
       const retry = await pingHubEntry(getActiveHubEntry());

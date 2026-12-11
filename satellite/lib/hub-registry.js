@@ -67,13 +67,19 @@ class HubRegistry {
     fs.mkdirSync(require('path').dirname(this.dataPath), { recursive: true });
     fs.writeFileSync(this.dataPath, JSON.stringify({
       active_hub_id: this.activeHubId,
-      hubs: this.hubs.map(({ id, name, hub_url, token, pair_status, hub_product_name, created_at, updated_at }) => ({
+      hubs: this.hubs.map(({
+        id, name, hub_url, token, pair_status,
+        hub_product_name, hub_bonjour_name, hub_mdns_hostname,
+        created_at, updated_at,
+      }) => ({
         id,
         name,
         hub_url,
         token,
         pair_status,
         hub_product_name: hub_product_name || '',
+        hub_bonjour_name: hub_bonjour_name || '',
+        hub_mdns_hostname: hub_mdns_hostname || '',
         created_at,
         updated_at,
       })),
@@ -88,12 +94,17 @@ class HubRegistry {
       token: h.token || '',
       pair_status: h.pair_status || (h.token ? 'approved' : 'pending'),
       hub_product_name: h.hub_product_name || '',
+      hub_bonjour_name: h.hub_bonjour_name || '',
+      hub_mdns_hostname: h.hub_mdns_hostname || '',
       created_at: h.created_at || new Date().toISOString(),
       updated_at: h.updated_at || new Date().toISOString(),
     };
   }
 
-  _createEntry({ name, hub_url, token = '', pair_status = 'pending', hub_product_name = '' }) {
+  _createEntry({
+    name, hub_url, token = '', pair_status = 'pending',
+    hub_product_name = '', hub_bonjour_name = '', hub_mdns_hostname = '',
+  }) {
     const now = new Date().toISOString();
     return {
       id: crypto.randomUUID(),
@@ -102,6 +113,8 @@ class HubRegistry {
       token,
       pair_status: token ? 'approved' : pair_status,
       hub_product_name,
+      hub_bonjour_name,
+      hub_mdns_hostname,
       created_at: now,
       updated_at: now,
     };
@@ -209,10 +222,12 @@ class HubRegistry {
     return this._touch(hub);
   }
 
-  setHubInfo(id, { hub_product_name }) {
+  setHubInfo(id, { hub_product_name, hub_bonjour_name, hub_mdns_hostname }) {
     const hub = this.getById(id);
     if (!hub) return null;
     if (hub_product_name != null) hub.hub_product_name = hub_product_name;
+    if (hub_bonjour_name != null) hub.hub_bonjour_name = hub_bonjour_name;
+    if (hub_mdns_hostname != null) hub.hub_mdns_hostname = hub_mdns_hostname;
     return this._touch(hub);
   }
 

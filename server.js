@@ -610,6 +610,9 @@ function handleOs2lSubscribed(data, opts = {}) {
       const parts = value.replace(/\\\\/g, '\\').split('\\');
       state.decks[deck].filename = parts[parts.length - 1] || value;
       suppressDeckSequencePause(deck);
+      if (activeSequences[deck]) {
+        activeSequences[deck]._endActionApplied = false;
+      }
 
       // Resolve track_id for the UI (waveform display, etc.)
       const resolvedTrack = ensureTrackForOs2lPath(value, deck);
@@ -5587,7 +5590,8 @@ function refreshSequenceOutputAfterMixChange() {
   broadcastSequenceOutputOwnerIfChanged();
 }
 
-function stopSequenceOutputOnDeck(deck, { blackoutIfAlone = true } = {}) {
+/** Pause sequence output. Default: hold last DMX (movers stay put) — not blackout to home. */
+function stopSequenceOutputOnDeck(deck, { blackoutIfAlone = false } = {}) {
   const ds = activeSequences[deck];
   if (!ds || !ds.playing) return;
   const others = getPlayingSequenceDecks().filter((d) => d !== deck);
@@ -5706,42 +5710,53 @@ function loadGeneratedSequenceOntoDeck(deck, generatedSeq, trackId) {
 
   const deckIsPlaying = isDeckPlaying(deck);
   const preserveLiveOutput = otherDecksHaveLiveSequenceOutput(deck);
+  const trackSwap = trackId != null;
   if (deckIsPlaying || !preserveLiveOutput) {
     clearOverridesForSequenceLoad();
   }
 
-  const existing = activeSequences[deck];
-  // Satellite forwards OS2L after sync — treat matching filepath as live even before play sync
+  const timeMs = typeof state.decks[deck]?.time === 'number' && state.decks[deck].time >= 0
+    ? state.decks[deck].time
+    : 0;
   const satelliteDeckLive = !isHubOs2lLocal() && deckPathMatchesTrack(deck, trackId);
   const keepOutput = deckIsPlaying || satelliteDeckLive;
 
-  if (keepOutput) {
+  const existing = activeSequences[deck];
+
+  const applyDeckSequence = () => {
     if (existing) {
       existing.sequence = generatedSeq;
       existing.cuesByStart = sortCuesByStart(generatedSeq.cues);
       existing.lastTimeMs = -1;
       existing._endActionApplied = false;
-    } else {
-      const timeMs = typeof state.decks[deck]?.time === 'number' && state.decks[deck].time >= 0
-        ? state.decks[deck].time : 0;
-      activeSequences[deck] = {
-        sequence: generatedSeq,
-        cuesByStart: sortCuesByStart(generatedSeq.cues),
-        lastTimeMs: -1,
-        playing: false,
-        currentTimeMs: timeMs,
-        vdjDriven: shouldUseVdjTime(deck),
-      };
+      existing.currentTimeMs = timeMs;
+      existing.vdjDriven = shouldUseVdjTime(deck);
+      return existing;
     }
+    activeSequences[deck] = {
+      sequence: generatedSeq,
+      cuesByStart: sortCuesByStart(generatedSeq.cues),
+      lastTimeMs: -1,
+      playing: false,
+      currentTimeMs: timeMs,
+      vdjDriven: shouldUseVdjTime(deck),
+    };
+    return activeSequences[deck];
+  };
+
+  if (keepOutput || trackSwap) {
+    const ds = applyDeckSequence();
     broadcast({ type: 'seq_loaded', deck, sequence: sequenceForClient(generatedSeq) });
     suppressDeckSequencePause(deck);
-    const ds = activeSequences[deck];
     if (ds.playing) {
-      processSequenceAtTime(deck, ds.currentTimeMs ?? state.decks[deck]?.time ?? 0);
+      processSequenceAtTime(deck, ds.currentTimeMs ?? timeMs);
     } else if (deckIsPlaying && (os2lTimeIsActive(deck) || (isHubOs2lLocal() && shouldUseVdjTime(deck)))) {
       startSequencePlayback(deck);
     } else if (deckIsPlaying) {
       scheduleSequencePlaybackIfPlaying(deck, trackId, isHubOs2lLocal() ? 250 : 400);
+    } else if (trackSwap && !otherDecksHaveLiveSequenceOutput(deck)) {
+      // Cued next track while paused — paint opening look without blackout-to-home.
+      processSequenceAtTime(deck, timeMs, { preview: true });
     }
     return;
   }
@@ -5751,17 +5766,7 @@ function loadGeneratedSequenceOntoDeck(deck, generatedSeq, trackId) {
     deactivateScene();
     blackoutDeckFixtures(deck);
   }
-  const timeMs = typeof state.decks[deck]?.time === 'number' && state.decks[deck].time >= 0
-    ? state.decks[deck].time
-    : 0;
-  activeSequences[deck] = {
-    sequence: generatedSeq,
-    cuesByStart: sortCuesByStart(generatedSeq.cues),
-    lastTimeMs: -1,
-    playing: false,
-    currentTimeMs: timeMs,
-    vdjDriven: shouldUseVdjTime(deck),
-  };
+  applyDeckSequence();
   broadcast({ type: 'seq_loaded', deck, sequence: sequenceForClient(generatedSeq) });
   if (preserveLiveOutput) refreshSequenceOutputAfterMixChange();
 }
@@ -7759,6 +7764,7 @@ async function bootstrapAfterListen() {
     setBootStep('network', 'running');
     bonjourInstance = registerBonjour();
     startMdnsResponder();
+    startNetworkAdvertiseWatch();
     setBootStep('network', 'done');
 
     setBootStep('audio', 'running');
@@ -7919,6 +7925,30 @@ process.on('unhandledRejection', (reason) => {
 });
 
 let bonjourInstance = null;
+let lastBonjourAdvertiseIp = null;
+
+/** Re-publish Bonjour when the configured advertise adapter gets a new DHCP address. */
+function startNetworkAdvertiseWatch() {
+  lastBonjourAdvertiseIp = networkUtils.getLocalIPv4(getNetConfig);
+  setInterval(() => {
+    if (!bootState.ready) return;
+    if (db.getConfig('mdns_enabled') === '0') return;
+    const ip = networkUtils.getLocalIPv4(getNetConfig);
+    if (!ip || ip === '127.0.0.1' || ip === lastBonjourAdvertiseIp) return;
+    const prev = lastBonjourAdvertiseIp;
+    lastBonjourAdvertiseIp = ip;
+    console.log(`[mDNS] LAN address changed ${prev} → ${ip} — re-registering services`);
+    try {
+      if (bonjourInstance) bonjourInstance.destroy();
+    } catch { /* ignore */ }
+    bonjourInstance = registerBonjour();
+    if (mdnsResponder) {
+      mdnsResponder.destroy();
+      mdnsResponder = null;
+    }
+    startMdnsResponder();
+  }, 30000);
+}
 
 // Graceful shutdown (SIGINT = Ctrl+C, SIGTERM = node --watch restart)
 async function shutdown() {

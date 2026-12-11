@@ -35,9 +35,35 @@ function init(deps) {
   ensureSatelliteToken();
 
   discovery.startSatelliteDiscovery((found) => {
+    syncDiscoveredSatelliteIps();
     broadcast?.({ type: 'satellite_discovered', count: found.length });
     broadcastSatelliteStatus();
   });
+}
+
+/** Update approved satellite rows when mDNS reports a new LAN IP. */
+function syncDiscoveredSatelliteIps() {
+  if (!isSatelliteEnabled()) return;
+  const discovered = discovery.getDiscoveredSatellites();
+  for (const row of discovered) {
+    if (!row.device_id || !row.ip) continue;
+    const device = db.getSatelliteDeviceByDeviceId(row.device_id);
+    if (!device || device.status !== 'approved') continue;
+    const ipChanged = row.ip !== device.ip;
+    const webChanged = row.web_port && row.web_port !== device.web_port;
+    const os2lChanged = row.os2l_port && row.os2l_port !== device.os2l_port;
+    if (!ipChanged && !webChanged && !os2lChanged) continue;
+    db.upsertSatellitePairRequest({
+      device_id: row.device_id,
+      name: device.name,
+      ip: row.ip,
+      web_port: row.web_port || device.web_port,
+      os2l_port: row.os2l_port || device.os2l_port,
+    });
+    if (ipChanged) {
+      console.log(`[Hub] Satellite "${device.name}" now at ${row.ip} (was ${device.ip})`);
+    }
+  }
 }
 
 function ensureSatelliteToken() {
@@ -201,6 +227,7 @@ function getSatelliteStatusSummary() {
 }
 
 function broadcastSatelliteStatus() {
+  syncDiscoveredSatelliteIps();
   broadcast?.({ type: 'satellite_status', ...getSatelliteStatusSummary() });
 }
 
@@ -349,6 +376,32 @@ router.delete('/devices/:id', requireHubAdminAuth, (req, res) => {
   broadcast?.({ type: 'satellite_device_revoked', device });
   broadcastSatelliteStatus();
   res.json({ device });
+});
+
+/** Satellite link check — refreshes device IP/ports from the active HTTP connection. */
+router.get('/satellite/heartbeat', requireSatelliteAuth, (req, res) => {
+  const device = req.satelliteDevice;
+  const webPort = parseInt(req.query.web_port || '0', 10);
+  const os2lPort = parseInt(req.query.os2l_port || '0', 10);
+  const satName = req.headers['x-satellite-name'];
+
+  if (device?.device_id) {
+    db.upsertSatellitePairRequest({
+      device_id: device.device_id,
+      name: satName || device.name,
+      ip: clientIp(req),
+      web_port: webPort > 0 ? webPort : (device.web_port || 8788),
+      os2l_port: os2lPort > 0 ? os2lPort : (device.os2l_port || 8787),
+    });
+  }
+
+  res.json({
+    ok: true,
+    bonjour_name: brand.getHubBonjourName(db),
+    name: brand.getHubDisplayName(db),
+    mdns_hostname: (db.getConfig('mdns_hostname') || 'thaluxis').replace(/\.local$/i, ''),
+    version: require('./package.json').version,
+  });
 });
 
 router.use(requireSatelliteAuth);
