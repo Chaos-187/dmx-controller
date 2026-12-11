@@ -12,6 +12,7 @@ const path = require('path');
 const fs = require('fs');
 const { buildCompanionConfig } = require('./lib/config-builder.cjs');
 const defaultEffects = require('./lib/default-effects-snapshot.cjs');
+const { buildGoboCatalog } = require('../lib/gobo-control');
 
 function loadEffects() {
   try {
@@ -48,9 +49,20 @@ function loadDbLists() {
   }
 }
 
+function loadGoboCatalog() {
+  try {
+    const db = require('../db');
+    if (!db.getEffects) db.init();
+    return buildGoboCatalog(db);
+  } catch {
+    return [];
+  }
+}
+
 const { effects, source } = loadEffects();
 const midiMappings = loadMidiMappings();
 const { fixtures, scenes } = loadDbLists();
+const goboCatalog = loadGoboCatalog();
 
 const args = process.argv.slice(2);
 let host = '127.0.0.1';
@@ -69,14 +81,16 @@ const outDir = path.join(__dirname, 'config');
 fs.mkdirSync(outDir, { recursive: true });
 
 for (const layout of ['streamdeck15', 'streamdeck-xl']) {
-  const config = buildCompanionConfig({ layout, host, port, effects, midiMappings, fixtures, scenes });
+  const config = buildCompanionConfig({
+    layout, host, port, effects, midiMappings, fixtures, scenes, goboCatalog,
+  });
   const file = path.join(outDir, `dmx-controller-${layout}.companionconfig`);
   fs.writeFileSync(file, JSON.stringify(config, null, 2));
   console.log(`Wrote ${file}`);
 }
 
 console.log(`\nEffects source: ${source} (${effects.length} effects)`);
-console.log(`Fixtures: ${fixtures.length}, Scenes: ${scenes.length}`);
+console.log(`Fixtures: ${fixtures.length}, Scenes: ${scenes.length}, Gobo wheels: ${goboCatalog.length}`);
 const count = midiMappings.length;
 if (count === 0) {
   console.log('\nNote: No MIDI mappings in database — configs use effect-type fallback layout.');

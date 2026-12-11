@@ -60,7 +60,7 @@ npm run build
 
 ### 3. Import the page layout (recommended)
 
-Pre-built Stream Deck layouts mirror the **APC Mini MIDI pages** (Home, Colors, Color FX, Cell FX, Mover FX, Rig FX):
+Pre-built Stream Deck layouts mirror the **APC Mini MIDI pages** (Home, Fixtures, Scenes, **Gobos**, Colors, effect pages), plus **per–gobo-wheel slot grids** built from the same catalog as Touch (when movers on the rig have gobo maps):
 
 | File | Device |
 |------|--------|

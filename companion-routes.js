@@ -6,6 +6,7 @@ const path = require('path');
 const fs = require('fs');
 const { buildCompanionConfig } = require('./companion/lib/config-builder.cjs');
 const defaultEffects = require('./companion/lib/default-effects-snapshot.cjs');
+const { buildGoboCatalog } = require('./lib/gobo-control');
 
 let midiController;
 let db;
@@ -144,8 +145,9 @@ function registerRoutes(app) {
     const fixtures = db.getFixtures();
     const scenes = db.getScenes();
     const effectList = effects.length > 0 ? effects : defaultEffects;
+    const goboCatalog = db ? buildGoboCatalog(db) : [];
     const config = buildCompanionConfig({
-      layout, host, port, effects: effectList, midiMappings, fixtures, scenes,
+      layout, host, port, effects: effectList, midiMappings, fixtures, scenes, goboCatalog,
     });
     const filename = `dmx-controller-${layout}.companionconfig`;
 
@@ -170,7 +172,7 @@ function registerRoutes(app) {
           download: '/api/companion/config?layout=streamdeck-xl',
         },
       ],
-      pages: ['Home', 'Fixtures', 'Scenes', 'Colors', 'Color FX', 'Cell FX', 'Mover FX', 'Rig FX'],
+      pages: ['Home', 'Fixtures', 'Scenes', 'Gobos (+ per-wheel slot pages)', 'Colors', 'Color FX', 'Cell FX', 'Mover FX', 'Rig FX', 'Mirror FX'],
     });
   });
 }
@@ -186,8 +188,9 @@ function writeConfigFiles({ host = '127.0.0.1', port = 80, outDir } = {}) {
   fs.mkdirSync(target, { recursive: true });
 
   for (const layout of ['streamdeck15', 'streamdeck-xl']) {
+    const goboCatalog = db ? buildGoboCatalog(db) : [];
     const config = buildCompanionConfig({
-      layout, host, port, effects: effectList, midiMappings, fixtures, scenes,
+      layout, host, port, effects: effectList, midiMappings, fixtures, scenes, goboCatalog,
     });
     const file = path.join(target, `dmx-controller-${layout}.companionconfig`);
     fs.writeFileSync(file, JSON.stringify(config, null, 2));
