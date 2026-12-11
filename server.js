@@ -5231,7 +5231,8 @@ const activeSequences = {};  // { deckNum: { sequence, lastTimeMs, playing, ... 
 const playbackTimers = {};   // { deckNum: intervalId }
 const vdjTimeLastAt = {};    // { deckNum: timestamp } — last OS2L time event per deck
 const vdjTimeAdvanceStreak = {}; // { deckNum: { count, lastWall } } — consecutive forward playhead samples
-const OS2L_STALE_TIME_PAUSE_MS = 900; // no playhead while sequence playing → infer pause
+const OS2L_STALE_TIME_PAUSE_MS = 900; // no playhead while sequence playing → infer pause (local OS2L)
+const OS2L_STALE_TIME_PAUSE_SATELLITE_MS = 1100; // forwarded OS2L — pause sooner when time stops
 /** Ignore brief play=0 OS2L glitches right after a track/sequence load (VDJ load/cue races). */
 const deckSeqPauseSuppressUntil = {};
 
@@ -5242,7 +5243,15 @@ function suppressDeckSequencePause(deck, ms = DECK_SEQ_PAUSE_SUPPRESS_MS) {
 }
 
 function deckSequencePauseSuppressed(deck) {
-  return Date.now() < (deckSeqPauseSuppressUntil[deck] || 0);
+  const until = deckSeqPauseSuppressUntil[deck] || 0;
+  if (Date.now() >= until) return false;
+  // Remote OS2L: still accept pause when playhead clearly stopped (quick play/pause on satellite).
+  if (!isHubOs2lLocal() && !os2lTimeIsActive(deck)) return false;
+  return true;
+}
+
+function os2lStalePauseThresholdMs() {
+  return isHubOs2lLocal() ? OS2L_STALE_TIME_PAUSE_MS : OS2L_STALE_TIME_PAUSE_SATELLITE_MS;
 }
 
 /** Forward playhead motion between OS2L time samples (not a large seek). */
@@ -5269,9 +5278,10 @@ function noteVdjPlayheadAdvance(deck, timeMs, prevTimeMs) {
 /** Missed play=off while VDJ paused — playhead stops but state still thinks playing. */
 function maybePauseSequenceFromStaleOs2lTime(deck) {
   const ds = activeSequences[deck];
-  if (!ds?.playing || !shouldUseVdjTime(deck)) return;
+  if (!ds?.playing) return;
+  if (!shouldUseVdjTime(deck) && isHubOs2lLocal()) return;
   const gap = Date.now() - (vdjTimeLastAt[deck] || 0);
-  const threshold = isHubOs2lLocal() ? OS2L_STALE_TIME_PAUSE_MS : 2800;
+  const threshold = os2lStalePauseThresholdMs();
   if (gap < threshold) return;
   if (deckSequencePauseSuppressed(deck)) return;
   state.decks[deck].play = 0;
@@ -5678,6 +5688,7 @@ function scheduleSequencePlaybackIfPlaying(deck, trackId, delayMs = 250) {
   setTimeout(() => {
     if (trackId != null && state.decks[deck]?.track_id !== trackId) return;
     if (!isDeckPlaying(deck)) return;
+    if (!isHubOs2lLocal() && !os2lTimeIsActive(deck)) return;
     const ds = activeSequences[deck];
     if (!ds || ds.playing) return;
     startSequencePlayback(deck);
@@ -5727,10 +5738,10 @@ function loadGeneratedSequenceOntoDeck(deck, generatedSeq, trackId) {
     const ds = activeSequences[deck];
     if (ds.playing) {
       processSequenceAtTime(deck, ds.currentTimeMs ?? state.decks[deck]?.time ?? 0);
-    } else if (deckIsPlaying && (os2lTimeIsActive(deck) || shouldUseVdjTime(deck))) {
+    } else if (deckIsPlaying && (os2lTimeIsActive(deck) || (isHubOs2lLocal() && shouldUseVdjTime(deck)))) {
       startSequencePlayback(deck);
-    } else if (deckIsPlaying || satelliteDeckLive) {
-      scheduleSequencePlaybackIfPlaying(deck, trackId, satelliteDeckLive ? 500 : 250);
+    } else if (deckIsPlaying) {
+      scheduleSequencePlaybackIfPlaying(deck, trackId, isHubOs2lLocal() ? 250 : 400);
     }
     return;
   }
@@ -5837,24 +5848,26 @@ function startPlaybackTimer(deck) {
         }
         return;
       }
-      const vdjTimeGapMs = isHubOs2lLocal() ? 500 : 2000;
+      const vdjTimeGapMs = isHubOs2lLocal() ? 500 : OS2L_STALE_TIME_PAUSE_SATELLITE_MS;
       if (gap < vdjTimeGapMs) {
         const t = ds.currentTimeMs ?? state.decks[deck]?.time ?? 0;
         runVdjLinkedSequenceTick(deck, ds, t, _lastSeqTimeBroadcast);
-        if (++_staleOs2lCheckTick % 25 === 0) maybePauseSequenceFromStaleOs2lTime(deck);
+        const staleEvery = isHubOs2lLocal() ? 25 : 10;
+        if (++_staleOs2lCheckTick % staleEvery === 0) maybePauseSequenceFromStaleOs2lTime(deck);
         return;
       }
-      if (isHubOs2lLocal()) {
+      // Hub on satellite OS2L — never free-run wall clock when playhead stopped (missed play=off).
+      if (!isHubOs2lLocal()) {
         maybePauseSequenceFromStaleOs2lTime(deck);
         return;
       }
-      if (!isDeckPlaying(deck)) {
-        maybePauseSequenceFromStaleOs2lTime(deck);
-        return;
+      maybePauseSequenceFromStaleOs2lTime(deck);
+      if (ds.playing) {
+        if (!isDeckPlaying(deck)) return;
+        ds.vdjDriven = false;
+        ds.startWall = Date.now();
+        ds.startOffset = ds.currentTimeMs || 0;
       }
-      ds.vdjDriven = false;
-      ds.startWall = Date.now();
-      ds.startOffset = ds.currentTimeMs || 0;
     }
 
     if (!isDeckPlaying(deck)) {
