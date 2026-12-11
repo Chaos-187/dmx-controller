@@ -758,40 +758,6 @@ function init() {
   }
 
   migrateGoboSetsV1();
-  try {
-    db.prepare('SELECT color_hex FROM gobo_set_slots LIMIT 1').get();
-  } catch (e) {
-    db.exec("ALTER TABLE gobo_set_slots ADD COLUMN color_hex TEXT DEFAULT ''");
-    console.log('[DB] Migrated gobo_set_slots: color_hex');
-  }
-  try {
-    db.prepare('SELECT gobo_rotation FROM gobo_set_slots LIMIT 1').get();
-  } catch (e) {
-    db.exec('ALTER TABLE gobo_set_slots ADD COLUMN gobo_rotation INTEGER DEFAULT NULL');
-    db.exec('ALTER TABLE gobo_set_slots ADD COLUMN prism INTEGER DEFAULT NULL');
-    console.log('[DB] Migrated gobo_set_slots: gobo_rotation, prism');
-  }
-  try {
-    db.prepare('SELECT gobo_rotation FROM gobo_wheel_slots LIMIT 1').get();
-  } catch (e) {
-    db.exec('ALTER TABLE gobo_wheel_slots ADD COLUMN gobo_rotation INTEGER DEFAULT NULL');
-    db.exec('ALTER TABLE gobo_wheel_slots ADD COLUMN prism INTEGER DEFAULT NULL');
-    console.log('[DB] Migrated gobo_wheel_slots: gobo_rotation, prism');
-  }
-  try {
-    db.prepare('SELECT manufacturer FROM gobo_sets LIMIT 1').get();
-  } catch (e) {
-    db.exec("ALTER TABLE gobo_sets ADD COLUMN manufacturer TEXT DEFAULT ''");
-    db.exec("ALTER TABLE gobo_sets ADD COLUMN model TEXT DEFAULT ''");
-    console.log('[DB] Migrated gobo_sets: manufacturer, model');
-  }
-  try {
-    db.prepare('SELECT focus FROM gobo_set_slots LIMIT 1').get();
-  } catch (e) {
-    db.exec('ALTER TABLE gobo_set_slots ADD COLUMN focus INTEGER DEFAULT NULL');
-    db.exec('ALTER TABLE gobo_wheel_slots ADD COLUMN focus INTEGER DEFAULT NULL');
-    console.log('[DB] Migrated gobo slots: focus');
-  }
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS satellite_devices (
@@ -4332,7 +4298,8 @@ function deleteColorWheelMap(fixtureTypeId) {
 
 // ─── Gobo Sets (library) & wheel maps ────────────────────────────────────────
 
-function migrateGoboSetsV1() {
+/** CREATE + ALTER so gobo_set_slots has extras before any INSERT (incl. v1 data migration). */
+function migrateGoboSetSlotColumns() {
   db.exec(`
     CREATE TABLE IF NOT EXISTS gobo_sets (
       id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -4348,9 +4315,55 @@ function migrateGoboSetsV1() {
       label           TEXT    DEFAULT '',
       image_url       TEXT    DEFAULT '',
       color_hex       TEXT    DEFAULT '',
+      gobo_rotation   INTEGER DEFAULT NULL,
+      prism           INTEGER DEFAULT NULL,
+      focus           INTEGER DEFAULT NULL,
       sort_order      INTEGER DEFAULT 0
     );
   `);
+  try {
+    db.prepare('SELECT color_hex FROM gobo_set_slots LIMIT 1').get();
+  } catch (e) {
+    db.exec("ALTER TABLE gobo_set_slots ADD COLUMN color_hex TEXT DEFAULT ''");
+    console.log('[DB] Migrated gobo_set_slots: color_hex');
+  }
+  try {
+    db.prepare('SELECT gobo_rotation FROM gobo_set_slots LIMIT 1').get();
+  } catch (e) {
+    db.exec('ALTER TABLE gobo_set_slots ADD COLUMN gobo_rotation INTEGER DEFAULT NULL');
+    db.exec('ALTER TABLE gobo_set_slots ADD COLUMN prism INTEGER DEFAULT NULL');
+    console.log('[DB] Migrated gobo_set_slots: gobo_rotation, prism');
+  }
+  try {
+    db.prepare('SELECT focus FROM gobo_set_slots LIMIT 1').get();
+  } catch (e) {
+    db.exec('ALTER TABLE gobo_set_slots ADD COLUMN focus INTEGER DEFAULT NULL');
+    console.log('[DB] Migrated gobo_set_slots: focus');
+  }
+  try {
+    db.prepare('SELECT manufacturer FROM gobo_sets LIMIT 1').get();
+  } catch (e) {
+    db.exec("ALTER TABLE gobo_sets ADD COLUMN manufacturer TEXT DEFAULT ''");
+    db.exec("ALTER TABLE gobo_sets ADD COLUMN model TEXT DEFAULT ''");
+    console.log('[DB] Migrated gobo_sets: manufacturer, model');
+  }
+  try {
+    db.prepare('SELECT gobo_rotation FROM gobo_wheel_slots LIMIT 1').get();
+  } catch (e) {
+    db.exec('ALTER TABLE gobo_wheel_slots ADD COLUMN gobo_rotation INTEGER DEFAULT NULL');
+    db.exec('ALTER TABLE gobo_wheel_slots ADD COLUMN prism INTEGER DEFAULT NULL');
+    console.log('[DB] Migrated gobo_wheel_slots: gobo_rotation, prism');
+  }
+  try {
+    db.prepare('SELECT focus FROM gobo_wheel_slots LIMIT 1').get();
+  } catch (e) {
+    db.exec('ALTER TABLE gobo_wheel_slots ADD COLUMN focus INTEGER DEFAULT NULL');
+    console.log('[DB] Migrated gobo_wheel_slots: focus');
+  }
+}
+
+function migrateGoboSetsV1() {
+  migrateGoboSetSlotColumns();
   try {
     db.prepare('SELECT default_gobo_set_id FROM fixture_types LIMIT 1').get();
   } catch (e) {
