@@ -28,7 +28,7 @@ export type ActionsSchema = {	dmx_output: { options: { mode: string } }
 	sequence_output_next: { options: Record<string, never> }
 	sequence_output_auto: { options: Record<string, never> }
 	refresh_lists: { options: Record<string, never> }
-	set_gobo: { options: { fixture_type_id: number; slot_index: number; group_id: string } }
+	set_gobo: { options: { gobo_set_id: number; fixture_type_id: number; slot_index: number; group_id: string } }
 	clear_gobo: { options: Record<string, never> }
 }
 
@@ -290,7 +290,11 @@ export function UpdateActions(self: ModuleInstance): void {
 				else if (fixture_type_id > 0) data.fixture_type_id = fixture_type_id
 				if (group_id !== '' && group_id != null) data.group_id = Number(group_id)
 				const keyId = gobo_set_id || fixture_type_id || 'all'
-				await client!.trigger('gobo', data, 'on', `gobo-${keyId}-${slot_index}`)
+				try {
+					await client!.trigger('gobo', data, 'on', `gobo-${keyId}-${slot_index}`)
+				} catch (err) {
+					self.log('error', `set_gobo failed: ${(err as Error).message}`)
+				}
 			},
 		},
 

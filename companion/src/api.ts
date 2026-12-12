@@ -579,10 +579,13 @@ export class DmxControllerClient {
 		this.log('info', `Trigger ${action_type} mode=${mode} ${JSON.stringify(action_data)}`)
 		const body: Record<string, unknown> = { action_type, action_data, mode }
 		if (key) body.key = key
-		await this.fetch('/api/companion/trigger', {
+		const res = await this.fetch<{ ok?: boolean; error?: string }>('/api/companion/trigger', {
 			method: 'POST',
 			body: JSON.stringify(body),
 		})
+		if (res && typeof res === 'object' && 'error' in res && res.error) {
+			throw new Error(String(res.error))
+		}
 		if (action_type === 'effect' || action_type === 'color') {
 			await this.syncState()
 		}

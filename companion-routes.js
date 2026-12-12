@@ -6,7 +6,7 @@ const path = require('path');
 const fs = require('fs');
 const { buildCompanionConfig } = require('./companion/lib/config-builder.cjs');
 const defaultEffects = require('./companion/lib/default-effects-snapshot.cjs');
-const { buildGoboCatalog } = require('./lib/gobo-control');
+const { buildGoboCatalog, enrichGoboTriggerPayload } = require('./lib/gobo-control');
 
 let midiController;
 let db;
@@ -15,6 +15,7 @@ let broadcast;
 let getSeqNoMirrorSpin;
 let setSeqNoMirrorSpin;
 let applySequenceOutputOwner;
+let getFixtureChannelMapCached;
 
 function init(deps) {
   midiController = deps.midiController;
@@ -24,6 +25,7 @@ function init(deps) {
   getSeqNoMirrorSpin = deps.getSeqNoMirrorSpin || (() => false);
   setSeqNoMirrorSpin = deps.setSeqNoMirrorSpin || null;
   if (deps.applySequenceOutputOwner) applySequenceOutputOwner = deps.applySequenceOutputOwner;
+  getFixtureChannelMapCached = deps.getFixtureChannelMapCached || null;
 }
 
 function setApplySequenceOutputOwner(fn) {
@@ -126,6 +128,22 @@ function registerRoutes(app) {
           deck: data.deck,
         });
         return res.json(result);
+      } else if (action_type === 'gobo') {
+        if (!getFixtureChannelMapCached) {
+          return res.status(503).json({ error: 'Fixture map not available' });
+        }
+        const enriched = enrichGoboTriggerPayload(getFixtureChannelMapCached(), action_data || {});
+        if (enriched.error) {
+          console.warn(`[Companion] gobo rejected: ${enriched.error}`, action_data || {});
+          return res.status(400).json({ error: enriched.error });
+        }
+        action_data = enriched.action_data;
+        console.log(`[Companion] gobo → ${enriched.fixture_count} fixture(s) dmx=${action_data.dmx_value}`, {
+          gobo_set_id: action_data.gobo_set_id,
+          fixture_type_id: action_data.fixture_type_id,
+          slot_index: action_data.slot_index,
+        });
+        mode = mode || 'on';
       } else {
         console.log(`[Companion] ${action_type} mode=${mode || 'momentary'}`, action_data || {});
       }

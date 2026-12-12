@@ -1147,7 +1147,10 @@ function sendGoboToDmx(actionData, activate) {
     }
   }
 
-  if (affectedIds.length === 0) return affectedIds;
+  if (affectedIds.length === 0) {
+    console.warn('[Gobo] No fixtures matched target — override not applied', target);
+    return affectedIds;
+  }
 
   touchOverrides.activeGoboOverride = {
     dmx_value: resolveGoboDmxFromPayload(

@@ -609,7 +609,11 @@ function handleOs2lSubscribed(data, opts = {}) {
     if (key === 'filepath' && typeof value === 'string' && value) {
       const parts = value.replace(/\\\\/g, '\\').split('\\');
       state.decks[deck].filename = parts[parts.length - 1] || value;
-      suppressDeckSequencePause(deck);
+      const normPath = normalizeTrackPath(value);
+      if (deckLastOs2lFilepath[deck] !== normPath) {
+        deckLastOs2lFilepath[deck] = normPath;
+        suppressDeckSequencePause(deck);
+      }
       if (activeSequences[deck]) {
         activeSequences[deck]._endActionApplied = false;
       }
@@ -856,15 +860,19 @@ function handleOs2lSubscribed(data, opts = {}) {
       const deckNowPlaying = state.decks[deck].play;  // already normalized to 1/0
       if (deckNowPlaying && !activeSequences[deck].playing) {
         // Deck started playing — resume the sequence
+        clearDeckSequencePauseDefer(deck);
         clearSequenceBlockingOverrides();
         deactivateScene(); // Stop any scene effect loop from end-action
         startSequencePlayback(deck);
         console.log(`[SEQ] Deck ${deck} playing — resuming sequence`);
       } else if (!deckNowPlaying && activeSequences[deck].playing) {
+        resetDeckOs2lTransportHints(deck);
+        clearDeckSequencePauseDefer(deck);
         if (deckSequencePauseSuppressed(deck)) {
           if (db.getConfig('debug_logging') === '1') {
-            console.log(`[SEQ] Deck ${deck} play=0 ignored (suppress window after track load)`);
+            console.log(`[SEQ] Deck ${deck} play=0 deferred (suppress window after track load)`);
           }
+          scheduleDeckSequencePauseAfterSuppress(deck);
         } else {
         // Deck stopped — check if this is a natural track end or a manual pause.
         const ds = activeSequences[deck];
@@ -893,6 +901,7 @@ function handleOs2lSubscribed(data, opts = {}) {
     // Drive sequence playback engine on VDJ time updates (VDJ sends time in ms)
     if (key === 'time' && typeof value === 'number') {
       vdjTimeLastAt[deck] = Date.now();
+      noteOs2lPlayheadSample(deck, value);
       if (isSeratoActive()) {
         state.decks[deck].seratoAnchorTimeMs = value;
         state.decks[deck].seratoAnchorWall = Date.now();
@@ -928,8 +937,7 @@ function handleOs2lSubscribed(data, opts = {}) {
           (playheadAdvancing || (!isHubOs2lLocal() && playheadTick)) &&
           !isDeckPlaying(deck);
         if (!ds.playing && !ds._endActionApplied && !pastEnd) {
-          const shouldRun = isDeckPlaying(deck) || missedPlayOn
-            || (playheadTick && os2lTimeIsActive(deck));
+          const shouldRun = isDeckPlaying(deck) || missedPlayOn;
           if (shouldRun) {
             if (!isDeckPlaying(deck)) {
               state.decks[deck].play = 1;
@@ -941,6 +949,9 @@ function handleOs2lSubscribed(data, opts = {}) {
           }
         } else if (ds.playing && !playbackTimers[deck]) {
           startPlaybackTimer(deck);
+        }
+        if (ds.playing && !isDeckPlaying(deck)) {
+          maybePauseSequenceFromFrozenPlayhead(deck);
         }
       }
       // Sequence DMX runs on the playback timer (~100 Hz) using ds.currentTimeMs — not per OS2L time message.
@@ -3699,6 +3710,7 @@ companionRoutes.init({
   getSeqNoMirrorSpin: () => _cachedMixerConfig.seqNoMirrorSpin,
   setSeqNoMirrorSpin,
   applySequenceOutputOwner,
+  getFixtureChannelMapCached,
 });
 companionRoutes.registerRoutes(app);
 
@@ -5313,8 +5325,13 @@ const activeSequences = {};  // { deckNum: { sequence, lastTimeMs, playing, ... 
 const playbackTimers = {};   // { deckNum: intervalId }
 const vdjTimeLastAt = {};    // { deckNum: timestamp } — last OS2L time event per deck
 const vdjTimeAdvanceStreak = {}; // { deckNum: { count, lastWall } } — consecutive forward playhead samples
+const os2lPlayheadSample = {}; // { deckNum: { timeMs, sinceWall } } — last change in OS2L playhead value
+const deckLastOs2lFilepath = {}; // normalized path — only suppress pause on real track changes
+const deckSeqPauseDeferred = {}; // { deckNum: timeoutId }
 const OS2L_STALE_TIME_PAUSE_MS = 900; // no playhead while sequence playing → infer pause (local OS2L)
 const OS2L_STALE_TIME_PAUSE_SATELLITE_MS = 1100; // forwarded OS2L — pause sooner when time stops
+const OS2L_FROZEN_PLAYHEAD_PAUSE_MS = 500; // play=0 but time msgs still arrive at same ms
+const OS2L_STUCK_TRANSPORT_PAUSE_MS = 1200; // playhead idle while sequence still marked playing
 /** Ignore brief play=0 OS2L glitches right after a track/sequence load (VDJ load/cue races). */
 const deckSeqPauseSuppressUntil = {};
 
@@ -5322,6 +5339,44 @@ const DECK_SEQ_PAUSE_SUPPRESS_MS = 2500;
 
 function suppressDeckSequencePause(deck, ms = DECK_SEQ_PAUSE_SUPPRESS_MS) {
   deckSeqPauseSuppressUntil[deck] = Date.now() + ms;
+}
+
+function clearDeckSequencePauseDefer(deck) {
+  if (deckSeqPauseDeferred[deck]) {
+    clearTimeout(deckSeqPauseDeferred[deck]);
+    delete deckSeqPauseDeferred[deck];
+  }
+}
+
+function scheduleDeckSequencePauseAfterSuppress(deck) {
+  clearDeckSequencePauseDefer(deck);
+  const until = deckSeqPauseSuppressUntil[deck] || 0;
+  const delay = Math.max(0, until - Date.now()) + 40;
+  deckSeqPauseDeferred[deck] = setTimeout(() => {
+    delete deckSeqPauseDeferred[deck];
+    const ds = activeSequences[deck];
+    if (!ds?.playing || isDeckPlaying(deck)) return;
+    stopSequenceOutputOnDeck(deck);
+    console.log(`[SEQ] Deck ${deck} paused — applied after brief load suppress window`);
+    scheduleBroadcast();
+  }, delay);
+}
+
+function noteOs2lPlayheadSample(deck, timeMs) {
+  if (typeof timeMs !== 'number' || Number.isNaN(timeMs)) return;
+  const prev = os2lPlayheadSample[deck];
+  if (prev && prev.timeMs === timeMs) return;
+  os2lPlayheadSample[deck] = { timeMs, sinceWall: Date.now() };
+}
+
+function os2lPlayheadUnchangedMs(deck) {
+  const e = os2lPlayheadSample[deck];
+  if (!e) return Infinity;
+  return Date.now() - e.sinceWall;
+}
+
+function resetDeckOs2lTransportHints(deck) {
+  vdjTimeAdvanceStreak[deck] = { count: 0, lastWall: 0 };
 }
 
 function deckSequencePauseSuppressed(deck) {
@@ -5357,6 +5412,37 @@ function noteVdjPlayheadAdvance(deck, timeMs, prevTimeMs) {
   return entry.count >= 2;
 }
 
+/** Playhead not moving — pause even if a stale play=1 is still cached. */
+function maybePauseSequenceFromStuckTransport(deck) {
+  const ds = activeSequences[deck];
+  if (!ds?.playing) return;
+  if (deckSequencePauseSuppressed(deck)) return;
+  if (!os2lTimeIsActive(deck)) return;
+  const frozenMs = os2lPlayheadUnchangedMs(deck);
+  if (frozenMs < OS2L_STUCK_TRANSPORT_PAUSE_MS) return;
+  const streak = vdjTimeAdvanceStreak[deck]?.count || 0;
+  if (streak >= 1) return;
+  if (isDeckPlaying(deck)) state.decks[deck].play = 0;
+  stopSequenceOutputOnDeck(deck);
+  console.log(`[SEQ] Deck ${deck} paused — transport idle ${frozenMs}ms (stuck playing)`);
+  scheduleBroadcast();
+}
+
+/** Deck stopped in OS2L but playhead value unchanged while time events still arrive. */
+function maybePauseSequenceFromFrozenPlayhead(deck) {
+  const ds = activeSequences[deck];
+  if (!ds?.playing) return;
+  if (isDeckPlaying(deck)) return;
+  if (deckSequencePauseSuppressed(deck)) return;
+  if (!os2lTimeIsActive(deck)) return;
+  const frozenMs = os2lPlayheadUnchangedMs(deck);
+  if (frozenMs < OS2L_FROZEN_PLAYHEAD_PAUSE_MS) return;
+  state.decks[deck].play = 0;
+  stopSequenceOutputOnDeck(deck);
+  console.log(`[SEQ] Deck ${deck} paused — frozen playhead ${frozenMs}ms with play=0`);
+  scheduleBroadcast();
+}
+
 /** Missed play=off while VDJ paused — playhead stops but state still thinks playing. */
 function maybePauseSequenceFromStaleOs2lTime(deck) {
   const ds = activeSequences[deck];
@@ -5364,7 +5450,10 @@ function maybePauseSequenceFromStaleOs2lTime(deck) {
   if (!shouldUseVdjTime(deck) && isHubOs2lLocal()) return;
   const gap = Date.now() - (vdjTimeLastAt[deck] || 0);
   const threshold = os2lStalePauseThresholdMs();
-  if (gap < threshold) return;
+  if (gap < threshold) {
+    maybePauseSequenceFromFrozenPlayhead(deck);
+    return;
+  }
   if (deckSequencePauseSuppressed(deck)) return;
   state.decks[deck].play = 0;
   stopSequenceOutputOnDeck(deck);
@@ -5425,7 +5514,7 @@ function deckTransportLooksLive(deck) {
   if (!shouldUseVdjTime(deck)) return false;
   if (!os2lTimeIsActive(deck)) return false;
   const streak = vdjTimeAdvanceStreak[deck]?.count || 0;
-  return streak >= 1;
+  return streak >= 2;
 }
 
 /** Decks with an active sequence that should write DMX. */
@@ -5989,7 +6078,12 @@ function startPlaybackTimer(deck) {
         const t = ds.currentTimeMs ?? state.decks[deck]?.time ?? 0;
         runVdjLinkedSequenceTick(deck, ds, t, _lastSeqTimeBroadcast);
         const staleEvery = isHubOs2lLocal() ? 25 : 10;
-        if (++_staleOs2lCheckTick % staleEvery === 0) maybePauseSequenceFromStaleOs2lTime(deck);
+        if (++_staleOs2lCheckTick % staleEvery === 0) {
+          maybePauseSequenceFromStaleOs2lTime(deck);
+        } else if (_staleOs2lCheckTick % 5 === 0) {
+          maybePauseSequenceFromFrozenPlayhead(deck);
+          maybePauseSequenceFromStuckTransport(deck);
+        }
         return;
       }
       // Hub on satellite OS2L — never free-run wall clock when playhead stopped (missed play=off).
