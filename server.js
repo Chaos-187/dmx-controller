@@ -1655,6 +1655,36 @@ app.put('/api/fixtures/:id', (req, res) => {
   res.json(result);
 });
 
+function blackoutFixtureChannels(fixtureId) {
+  if (!dmxOutputEnabled) return;
+  const fix = db.getFixture(+fixtureId);
+  if (!fix?.channels?.length) return;
+  const u = fix.universe || 1;
+  const channels = fix.channels.map((ch) => {
+    const addr = fix.address + ch.channel_number - 1;
+    let val = 0;
+    if (ch.type === 'pan') val = fix.home_pan ?? 128;
+    else if (ch.type === 'tilt') val = fix.home_tilt ?? 128;
+    return { ch: addr, val };
+  });
+  if (channels.length) {
+    artnetServer.setChannels(u, channels);
+    dmxUsbServer.setChannels(u, channels);
+  }
+}
+
+app.post('/api/fixtures/:id/toggle-enabled', (req, res) => {
+  const id = +req.params.id;
+  const before = db.getFixture(id);
+  if (!before) return res.status(404).json({ error: 'Not found' });
+  const result = db.toggleFixtureEnabled(id);
+  if (!result) return res.status(404).json({ error: 'Not found' });
+  if (result.enabled === 0) blackoutFixtureChannels(id);
+  invalidateFixtureChannelMapCache();
+  broadcast({ type: 'fixture_update', fixture_id: id, enabled: !!result.enabled });
+  res.json(result);
+});
+
 app.delete('/api/fixtures/:id', (req, res) => {
   db.deleteFixture(+req.params.id);
   invalidateFixtureChannelMapCache();

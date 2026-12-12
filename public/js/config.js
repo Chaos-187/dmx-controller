@@ -739,6 +739,7 @@ function loadActiveTabData() {
     'touch-actions':  () => loadTouchActionsConfig(),
     database:        () => loadDatabaseConfig(),
     'app-settings':   () => loadAppSettings(),
+    'fixtures-rig':    () => loadFixturesRigConfig(),
     'fixture-library': () => loadTypes(),
     'gobo-sets':       () => loadGoboSetsConfig(),
     about:           () => loadAboutInfo(),
@@ -5251,6 +5252,125 @@ document.querySelectorAll('.config-sidebar-btn').forEach(btn => {
   btn.addEventListener('click', () => {
     if (btn.dataset.cfgtab === 'midi') { loadMidiStatus(); loadMidiMappings(); }
   });
+});
+
+// ═══════════════════════════════════════════════════════════════
+//  Fixtures & Sets (config)
+// ═══════════════════════════════════════════════════════════════
+let _cfgFixtureGroups = [];
+
+function _cfgGroupMapForFixtures(groups, fixtures) {
+  const map = {};
+  for (const g of groups) {
+    for (const fid of g.fixture_ids || []) {
+      if (!map[fid]) map[fid] = [];
+      map[fid].push(g);
+    }
+  }
+  return map;
+}
+
+async function loadFixturesRigConfig() {
+  const body = document.getElementById('cfgFixturesRigBody');
+  const setList = document.getElementById('cfgFixtureSetsList');
+  if (!body) return;
+  try {
+    const [fixtures, groups] = await Promise.all([
+      fetch('/api/fixtures').then((r) => r.json()),
+      fetch('/api/groups').then((r) => r.json()),
+    ]);
+    _cfgFixtureGroups = groups || [];
+    const gmap = _cfgGroupMapForFixtures(_cfgFixtureGroups, fixtures);
+
+    if (setList) {
+      if (!_cfgFixtureGroups.length) {
+        setList.innerHTML = '<span style="font-size:11px;color:var(--text-dim)">No sets yet.</span>';
+      } else {
+        setList.innerHTML = _cfgFixtureGroups.map((g) => `
+          <div class="group-chip" style="display:inline-flex;align-items:center;gap:6px;margin:4px 6px 4px 0;padding:4px 10px;border-radius:16px;border:1px solid ${esc(g.color)};font-size:12px">
+            <span style="width:8px;height:8px;border-radius:50%;background:${esc(g.color)}"></span>
+            <span>${esc(g.name)}</span>
+            <span style="color:var(--text-dim)">(${(g.fixture_ids || []).length})</span>
+            <button type="button" class="btn btn-sm" style="padding:0 6px;font-size:11px" data-cfg-set-assign="${g.id}">Assign</button>
+            <button type="button" class="btn btn-sm" style="padding:0 6px;font-size:11px;color:var(--danger)" data-cfg-set-delete="${g.id}">×</button>
+          </div>
+        `).join('');
+        setList.querySelectorAll('[data-cfg-set-delete]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const gid = +btn.dataset.cfgSetDelete;
+            const g = _cfgFixtureGroups.find((x) => x.id === gid);
+            if (!confirm(`Delete set "${g?.name || gid}"?`)) return;
+            await fetch(`/api/groups/${gid}`, { method: 'DELETE' });
+            loadFixturesRigConfig();
+          });
+        });
+        setList.querySelectorAll('[data-cfg-set-assign]').forEach((btn) => {
+          btn.addEventListener('click', () => openCfgFixtureSetAssign(+btn.dataset.cfgSetAssign));
+        });
+      }
+    }
+
+    body.innerHTML = '';
+    if (!fixtures.length) {
+      body.innerHTML = '<tr><td colspan="6" style="color:var(--text-dim)">No fixtures patched.</td></tr>';
+      return;
+    }
+    for (const f of fixtures) {
+      const on = f.enabled !== 0 && f.enabled !== false;
+      const sets = (gmap[f.id] || []).map((g) => esc(g.name)).join(', ') || '—';
+      const tr = document.createElement('tr');
+      if (!on) tr.style.opacity = '0.55';
+      tr.innerHTML = `
+        <td><input type="checkbox" ${on ? 'checked' : ''} data-cfg-fixture-enable="${f.id}" style="accent-color:var(--accent);width:16px;height:16px;cursor:pointer"></td>
+        <td style="font-family:monospace;font-size:12px;color:var(--text-dim)">${f.id}</td>
+        <td>${esc(f.name)}</td>
+        <td style="font-size:12px;color:var(--text-dim)">${esc(f.type_name || '')}</td>
+        <td style="font-family:monospace;font-size:12px">U${f.universe} @ ${f.address}</td>
+        <td style="font-size:12px">${sets}</td>`;
+      body.appendChild(tr);
+    }
+    body.querySelectorAll('[data-cfg-fixture-enable]').forEach((cb) => {
+      cb.addEventListener('change', async () => {
+        const id = +cb.dataset.cfgFixtureEnable;
+        const res = await fetch(`/api/fixtures/${id}/toggle-enabled`, { method: 'POST' });
+        if (!res.ok) cb.checked = !cb.checked;
+        else loadFixturesRigConfig();
+      });
+    });
+  } catch (e) {
+    body.innerHTML = `<tr><td colspan="6" style="color:var(--danger)">${esc(e.message)}</td></tr>`;
+  }
+}
+
+async function openCfgFixtureSetAssign(groupId) {
+  const g = _cfgFixtureGroups.find((x) => x.id === groupId);
+  const hint = (g?.fixture_ids?.length ? `Current: ${g.fixture_ids.join(', ')}\n` : '')
+    + 'Enter fixture IDs (comma-separated). Use the table below for IDs from the main Fixtures tab.';
+  const raw = prompt(`Assign fixtures to "${g?.name || ''}".\n\n${hint}`, (g?.fixture_ids || []).join(', '));
+  if (raw === null) return;
+  const ids = raw.split(/[\s,]+/).map((s) => parseInt(s, 10)).filter((n) => n > 0);
+  const unique = [...new Set(ids)];
+  const res = await fetch(`/api/groups/${groupId}/fixtures`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fixture_ids: unique }),
+  });
+  const data = await res.json();
+  if (data.error) alert(data.error);
+  loadFixturesRigConfig();
+}
+
+document.getElementById('cfgBtnAddFixtureSet')?.addEventListener('click', async () => {
+  const name = prompt('Fixture set name:');
+  if (!name?.trim()) return;
+  const colors = ['#e53935', '#43a047', '#1e88e5', '#ff8f00', '#7b1fa2', '#00acc1'];
+  const color = colors[_cfgFixtureGroups.length % colors.length];
+  await fetch('/api/groups', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: name.trim(), color }),
+  });
+  loadFixturesRigConfig();
 });
 
 // ═══════════════════════════════════════════════════════════════

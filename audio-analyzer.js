@@ -1570,7 +1570,6 @@ function detectSections(energySegments, beats, durationMs, bpm, cfg = {}, firstB
  * @param {object}  [opts.config]        – override DEFAULTS (TARGET_PEAKS, DECODE_SAMPLE_RATE, etc.)
  * @returns {Promise<object>} analysis result
  */
-const vdjWaveformCache = require('./lib/vdj-waveform-cache');
 
 function analyzeTrackViaFfmpeg(filePath, opts, cfg) {
   return new Promise(async (resolve, reject) => {
@@ -1825,17 +1824,10 @@ function analyzeTrackViaFfmpeg(filePath, opts, cfg) {
 
 function analyzeTrack(filePath, opts = {}) {
   const cfg = Object.assign({}, DEFAULTS, opts.config || {});
-  const waveformSource = cfg.ANALYSIS_WAVEFORM_SOURCE
-    || (cfg.USE_VDJ_WAVEFORM === false ? 'ffmpeg' : 'vdj');
-  if (waveformSource === 'ffmpeg') {
-    return analyzeTrackViaFfmpeg(filePath, opts, cfg);
-  }
-
-  return vdjWaveformCache.tryBuildAnalysis(filePath, { ...opts, config: { ...cfg, ANALYSIS_WAVEFORM_SOURCE: 'vdj' } })
-    .then((fromVdj) => {
-      if (fromVdj) return fromVdj;
-      return analyzeTrackViaFfmpeg(filePath, opts, cfg);
-    });
+  // VirtualDJ cache.db is read only via manual "Import waveforms from cache"
+  // (importWaveformsForTracks). Live analysis uses ffmpeg; callers use stored
+  // track_analysis when they want imported VDJ waveforms without touching cache.db.
+  return analyzeTrackViaFfmpeg(filePath, opts, cfg);
 }
 
 // ─── Export ─────────────────────────────────────────────────────────────────

@@ -10,6 +10,7 @@
 const Database = require('better-sqlite3');
 const fs = require('fs');
 const path = require('path');
+const { configureSqliteBusyTimeout, runWithBusyRetry } = require('./lib/sqlite-busy');
 
 // In pkg mode, __dirname points to the read-only snapshot; use the exe directory instead
 const APP_DIR = process.pkg ? path.dirname(process.execPath) : __dirname;
@@ -75,6 +76,7 @@ function init() {
   db = new Database(DB_PATH);
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
+  configureSqliteBusyTimeout(db);
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS subscriptions (
@@ -732,6 +734,13 @@ function init() {
     console.log('[DB] Migrated fixtures: added exclude_from_sequence column');
   }
 
+  try {
+    db.prepare('SELECT enabled FROM fixtures LIMIT 1').get();
+  } catch (e) {
+    db.exec('ALTER TABLE fixtures ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1');
+    console.log('[DB] Migrated fixtures: added enabled column');
+  }
+
   // Migrate: add cell_path column to fixtures (JSON waypoints for multicell/pixel strip routing)
   try {
     db.prepare('SELECT cell_path FROM fixtures LIMIT 1').get();
@@ -994,6 +1003,7 @@ function openMainDatabaseConnection() {
   db = new Database(DB_PATH);
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
+  configureSqliteBusyTimeout(db);
   console.log(`[DB] Main thread connected to ${DB_PATH}`);
   return db;
 }
@@ -3374,7 +3384,16 @@ function createFixtureBatch(baseFixture, quantity) {
   return { created: created.length, fixtures: created.map(id => getFixture(id)) };
 }
 
-function updateFixture(id, { name, fixture_type_id, mode_id, universe, address, output_type, notes, invert_pan, invert_tilt, home_pan, home_tilt, motion_range, rig_x, rig_y, rig_z, rig_order, exclude_from_sequence, gobo_set_id }) {
+function toggleFixtureEnabled(id) {
+  const existing = db.prepare('SELECT * FROM fixtures WHERE id = ?').get(id);
+  if (!existing) return null;
+  const next = existing.enabled ? 0 : 1;
+  db.prepare("UPDATE fixtures SET enabled = ?, updated_at = datetime('now') WHERE id = ?").run(next, id);
+  invalidateFixtureChannelMapCache();
+  return getFixture(id);
+}
+
+function updateFixture(id, { name, fixture_type_id, mode_id, universe, address, output_type, notes, invert_pan, invert_tilt, home_pan, home_tilt, motion_range, rig_x, rig_y, rig_z, rig_order, exclude_from_sequence, gobo_set_id, enabled }) {
   const existing = db.prepare('SELECT * FROM fixtures WHERE id = ?').get(id);
   if (!existing) return null;
 
@@ -3412,8 +3431,8 @@ function updateFixture(id, { name, fixture_type_id, mode_id, universe, address, 
     ? (gobo_set_id === '' || gobo_set_id === null ? null : +gobo_set_id)
     : existing.gobo_set_id;
   db.prepare(
-    `UPDATE fixtures SET name=?, fixture_type_id=?, mode_id=?, universe=?, address=?, output_type=?, notes=?, invert_pan=?, invert_tilt=?, home_pan=?, home_tilt=?, motion_range=?, rig_x=?, rig_y=?, rig_z=?, rig_order=?, exclude_from_sequence=?, gobo_set_id=?, updated_at=datetime('now') WHERE id=?`
-  ).run(name || existing.name, typeId, resolvedModeId, univ, addr, otype, notes ?? existing.notes, invert_pan !== undefined ? (invert_pan ? 1 : 0) : existing.invert_pan, invert_tilt !== undefined ? (invert_tilt ? 1 : 0) : existing.invert_tilt, home_pan ?? existing.home_pan ?? 128, home_tilt ?? existing.home_tilt ?? 128, resolvedMotionRange, rig_x ?? existing.rig_x ?? 0.5, rig_y ?? existing.rig_y ?? 0.5, rig_z ?? existing.rig_z ?? 0.5, rig_order ?? existing.rig_order ?? 0, exclude_from_sequence !== undefined ? (exclude_from_sequence ? 1 : 0) : (existing.exclude_from_sequence || 0), resolvedGoboSet, id);
+    `UPDATE fixtures SET name=?, fixture_type_id=?, mode_id=?, universe=?, address=?, output_type=?, notes=?, invert_pan=?, invert_tilt=?, home_pan=?, home_tilt=?, motion_range=?, rig_x=?, rig_y=?, rig_z=?, rig_order=?, exclude_from_sequence=?, gobo_set_id=?, enabled=?, updated_at=datetime('now') WHERE id=?`
+  ).run(name || existing.name, typeId, resolvedModeId, univ, addr, otype, notes ?? existing.notes, invert_pan !== undefined ? (invert_pan ? 1 : 0) : existing.invert_pan, invert_tilt !== undefined ? (invert_tilt ? 1 : 0) : existing.invert_tilt, home_pan ?? existing.home_pan ?? 128, home_tilt ?? existing.home_tilt ?? 128, resolvedMotionRange, rig_x ?? existing.rig_x ?? 0.5, rig_y ?? existing.rig_y ?? 0.5, rig_z ?? existing.rig_z ?? 0.5, rig_order ?? existing.rig_order ?? 0, exclude_from_sequence !== undefined ? (exclude_from_sequence ? 1 : 0) : (existing.exclude_from_sequence || 0), resolvedGoboSet, enabled !== undefined ? (enabled ? 1 : 0) : (existing.enabled ?? 1), id);
 
   invalidateFixtureChannelMapCache();
   return getFixture(id);
@@ -4097,7 +4116,7 @@ function importTracks(trackArray) {
     return { inserted, updated, pathUpdated, duplicatesRemoved, total: tracks.length };
   });
 
-  return bulkImport(trackArray);
+  return runWithBusyRetry(() => bulkImport(trackArray));
 }
 
 function clearTracks() {
@@ -4127,6 +4146,7 @@ function getFixtureChannelMap() {
     SELECT f.id, f.name, f.universe, f.address, f.invert_pan, f.invert_tilt,
            f.home_pan, f.home_tilt, f.motion_range, f.mode_id, f.fixture_type_id, f.gobo_set_id,
            f.rig_x, f.rig_y, f.rig_z, f.rig_order, f.exclude_from_sequence, f.cell_path,
+           COALESCE(f.enabled, 1) AS enabled,
            COALESCE(ftm.channel_count, ft.channel_count) as channel_count,
            ft.name as type_name, ft.category, ft.cell_rows, ft.cell_cols,
            ft.default_gobo_set_id as type_default_gobo_set_id,
@@ -4134,6 +4154,7 @@ function getFixtureChannelMap() {
     FROM fixtures f
     JOIN fixture_types ft ON f.fixture_type_id = ft.id
     LEFT JOIN fixture_type_modes ftm ON f.mode_id = ftm.id
+    WHERE COALESCE(f.enabled, 1) = 1
     ORDER BY f.universe, f.address
   `).all();
 
@@ -5188,6 +5209,7 @@ function getSequenceEligibleFixtureIds() {
   _eligibleFixtureIdsCache = db.prepare(`
     SELECT f.id FROM fixtures f
     WHERE COALESCE(f.exclude_from_sequence, 0) = 0
+      AND COALESCE(f.enabled, 1) = 1
     ORDER BY f.id
   `).all().map((r) => r.id);
   return _eligibleFixtureIdsCache;
@@ -5522,15 +5544,35 @@ function getTrackAnalysis(trackId) {
 }
 
 function upsertTrackAnalysis(trackId, data) {
-  const existing = getTrackAnalysis(trackId);
-  if (existing) {
+  return runWithBusyRetry(() => {
+    const existing = getTrackAnalysis(trackId);
+    if (existing) {
+      db.prepare(`
+        UPDATE track_analysis SET
+          waveform_peaks=?, energy_levels=?, beats=?, sections=?,
+          sample_rate=?, channels=?, duration_ms=?, peak_count=?,
+          analysis_version=?, analyzed_at=datetime('now')
+        WHERE track_id=?
+      `).run(
+        JSON.stringify(data.waveform_peaks || []),
+        JSON.stringify(data.energy_levels || []),
+        JSON.stringify(data.beats || []),
+        JSON.stringify(data.sections || []),
+        data.sample_rate || 0,
+        data.channels || 0,
+        data.duration_ms || 0,
+        data.peak_count || 0,
+        data.analysis_version || 1,
+        trackId
+      );
+      return getTrackAnalysis(trackId);
+    }
     db.prepare(`
-      UPDATE track_analysis SET
-        waveform_peaks=?, energy_levels=?, beats=?, sections=?,
-        sample_rate=?, channels=?, duration_ms=?, peak_count=?,
-        analysis_version=?, analyzed_at=datetime('now')
-      WHERE track_id=?
+      INSERT INTO track_analysis (track_id, waveform_peaks, energy_levels, beats, sections,
+        sample_rate, channels, duration_ms, peak_count, analysis_version)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
+      trackId,
       JSON.stringify(data.waveform_peaks || []),
       JSON.stringify(data.energy_levels || []),
       JSON.stringify(data.beats || []),
@@ -5539,28 +5581,10 @@ function upsertTrackAnalysis(trackId, data) {
       data.channels || 0,
       data.duration_ms || 0,
       data.peak_count || 0,
-      data.analysis_version || 1,
-      trackId
+      data.analysis_version || 1
     );
     return getTrackAnalysis(trackId);
-  }
-  db.prepare(`
-    INSERT INTO track_analysis (track_id, waveform_peaks, energy_levels, beats, sections,
-      sample_rate, channels, duration_ms, peak_count, analysis_version)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    trackId,
-    JSON.stringify(data.waveform_peaks || []),
-    JSON.stringify(data.energy_levels || []),
-    JSON.stringify(data.beats || []),
-    JSON.stringify(data.sections || []),
-    data.sample_rate || 0,
-    data.channels || 0,
-    data.duration_ms || 0,
-    data.peak_count || 0,
-    data.analysis_version || 1
-  );
-  return getTrackAnalysis(trackId);
+  });
 }
 
 function updateStemEnergy(trackId, stemData) {
@@ -5950,6 +5974,7 @@ function restoreDatabase(uploadedFilePath) {
   db = new Database(DB_PATH);
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
+  configureSqliteBusyTimeout(db);
 }
 
 // ─── MIDI Mappings CRUD ──────────────────────────────────────────────────────
@@ -6128,7 +6153,7 @@ module.exports = {
   getGoboSets, getGoboSet, getGoboSetSlots, getGoboSetFixtureTypeLinks,
   createGoboSet, updateGoboSet, duplicateGoboSet, setGoboSetSlots, deleteGoboSet,
   setFixtureTypeDefaultGoboSet, resolveFixtureGoboSetId, getAllGoboSetSlotMaps,
-  getFixtures, getFixture, createFixture, createFixtureBatch, updateFixture, deleteFixture, updateFixtureRigPositions,
+  getFixtures, getFixture, createFixture, createFixtureBatch, updateFixture, toggleFixtureEnabled, deleteFixture, updateFixtureRigPositions,
   getRigElements, createRigElement, updateRigElement, deleteRigElement, bulkUpdateRigElements,
   getRigLayouts, getRigLayout, createRigLayout, updateRigLayout, loadRigLayout, deleteRigLayout, setActiveRigLayout, getActiveRigLayout,
   getUniverseMap, getNextAvailableAddress,

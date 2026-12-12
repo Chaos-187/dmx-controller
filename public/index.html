@@ -149,7 +149,7 @@
   <div class="fixture-tab-panel active" id="fixtab-fixtures">
     <div class="fixtures-toolbar">
       <button class="btn btn-primary" id="btnAddFixture">+ Add Fixture</button>
-      <button class="btn btn-secondary btn-sm" id="btnAddGroup">+ New Group</button>
+      <button class="btn btn-secondary btn-sm" id="btnAddGroup">+ New set</button>
       <button class="btn btn-secondary btn-sm" id="btnExportAddressCsv" title="Download CSV with DMX address for each channel">&#8595; Addressing CSV</button>
       <button class="btn btn-secondary btn-sm" id="btnExportAddressPrint" title="Open printable addressing sheet">&#128438; Print</button>
       <button class="btn btn-secondary btn-sm" id="btnFixtureIdentifyWalk" title="Blink each visible fixture 3× at 50% (universe/address order). Not available during sequence playback.">&#128161; Test lights</button>
@@ -163,7 +163,7 @@
       <input type="text" class="filter-input" id="filterFixtureName" placeholder="Search by name…" style="width:160px">
       <div class="filter-sep"></div>
       <select class="filter-input" id="filterFixtureGroup" style="min-width:110px">
-        <option value="">All Groups</option>
+        <option value="">All sets</option>
       </select>
       <select class="filter-input" id="filterFixtureType" style="min-width:130px">
         <option value="">All Types</option>
@@ -1026,6 +1026,20 @@
                 <option value="4" selected>4</option>
               </select>
               <span class="cfg-hint">Restart required on change</span>
+            </div>
+          </div>
+
+          <div class="config-card">
+            <h4>VirtualDJ waveform cache</h4>
+            <p class="config-desc" style="margin-bottom:8px">Import <code>Cache\cache.db</code> waveforms into the hub database. Deck loads do not read VirtualDJ&rsquo;s cache &mdash; run this when you want sharper waveforms (or use full Config &rarr; DJ for library import).</p>
+            <div class="config-row">
+              <label>cache.db path</label>
+              <input type="text" id="cfgVdjCacheDbPath" style="width:100%;max-width:500px" placeholder="Auto-detect beside database.xml">
+            </div>
+            <div class="config-row" style="align-items:center">
+              <label></label>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnVdjImportWaveformCache">Import cache</button>
+              <span class="cfg-hint" id="cfgVdjWaveformImportProgress" style="margin-left:8px"></span>
             </div>
           </div>
 
@@ -3617,6 +3631,18 @@ function connect() {
     }
     if (msg.type === 'vdj_import') {
       patchBootLibraryImportDetail(msg);
+      if (msg.phase === 'waveform_cache' && msg.total != null) {
+        const el = document.getElementById('cfgVdjWaveformImportProgress');
+        if (el) {
+          const imported = msg.imported != null ? ` · ${msg.imported} imported` : '';
+          el.textContent = `Importing ${msg.done || 0}/${msg.total}${imported}…`;
+        }
+      } else if (msg.phase === 'waveform_cache_done') {
+        const el = document.getElementById('cfgVdjWaveformImportProgress');
+        if (el) el.textContent = msg.error ? `Failed: ${msg.error}` : `Done: ${msg.imported || 0} imported`;
+        const btnWf = document.getElementById('btnVdjImportWaveformCache');
+        if (btnWf) btnWf.disabled = false;
+      }
       return;
     }
     if (msg.type === 'rig_output') {
@@ -3981,10 +4007,30 @@ function _setFixtureRowHighlight(fixtureId, on) {
 }
 
 function getFixturesForIdentifyWalk() {
-  return [...getFilteredFixtures()].sort((a, b) =>
-    (a.universe - b.universe) || (a.address - b.address) || a.name.localeCompare(b.name),
-  );
+  return [...getFilteredFixtures()]
+    .filter((f) => f.enabled !== 0 && f.enabled !== false)
+    .sort((a, b) =>
+      (a.universe - b.universe) || (a.address - b.address) || a.name.localeCompare(b.name),
+    );
 }
+
+async function toggleFixtureEnabled(id, checkbox) {
+  try {
+    const res = await fetch(`/api/fixtures/${id}/toggle-enabled`, { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) {
+      if (checkbox) checkbox.checked = !checkbox.checked;
+      alert(data.error || 'Failed to toggle fixture');
+      return;
+    }
+    await loadFixtures();
+    loadGroups();
+  } catch (e) {
+    if (checkbox) checkbox.checked = !checkbox.checked;
+    alert(e.message);
+  }
+}
+window.toggleFixtureEnabled = toggleFixtureEnabled;
 
 function _delayMs(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -4338,7 +4384,7 @@ async function loadFixtures() {
 
 function populateGroupFilter() {
   const prev = _fFilterGroup.value;
-  _fFilterGroup.innerHTML = '<option value="">All Groups</option>' +
+  _fFilterGroup.innerHTML = '<option value="">All sets</option>' +
     fixtureGroups.map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join('') +
     '<option value="_ungrouped">Ungrouped</option>';
   _fFilterGroup.value = prev;
@@ -4491,15 +4537,17 @@ function renderFixtureCards(fixtures) {
   const table = document.createElement('table');
   table.className = 'fixtures-table';
   table.innerHTML = `<thead><tr>
-    <th>Name</th><th>Type</th><th>Uni</th><th>Address</th><th>Ch</th>
-    <th>Output</th><th>Groups</th><th>Channels</th><th></th>
+    <th title="In rig / DMX output">On</th><th>Name</th><th>Type</th><th>Uni</th><th>Address</th><th>Ch</th>
+    <th>Output</th><th>Sets</th><th>Channels</th><th></th>
   </tr></thead>`;
   const tbody = document.createElement('tbody');
 
   for (const f of fixtures) {
     const tr = document.createElement('tr');
-    tr.draggable = true;
+  const isEnabled = f.enabled !== 0 && f.enabled !== false;
+    tr.draggable = isEnabled;
     tr.dataset.fixtureId = f.id;
+    if (!isEnabled) tr.classList.add('fixture-disabled');
     tr.dataset.channelCount = f.channel_count;
     tr.dataset.fixtureUniverse = f.universe;
     tr.addEventListener('dragstart', (e) => {
@@ -4548,7 +4596,8 @@ function renderFixtureCards(fixtures) {
     const excludeBadge = f.exclude_from_sequence ? ' <span class="fixture-meta-badge" style="background:var(--danger);color:#fff;font-size:9px;padding:1px 5px;border-radius:3px;margin-left:4px" title="Excluded from sequences">NO SEQ</span>' : '';
 
     tr.innerHTML = `
-      <td class="ft-name" title="${esc(f.name)}">${esc(f.name)}${excludeBadge}</td>
+      <td><label class="fixture-enabled-toggle" title="${isEnabled ? 'Disable fixture (excluded from shows & DMX)' : 'Enable fixture'}"><input type="checkbox" ${isEnabled ? 'checked' : ''} onchange="toggleFixtureEnabled(${f.id}, this)"></label></td>
+      <td class="ft-name" title="${esc(f.name)}">${esc(f.name)}${excludeBadge}${!isEnabled ? ' <span class="fixture-meta-badge" style="background:#555;color:#ddd;font-size:9px;padding:1px 5px;border-radius:3px;margin-left:4px">OFF</span>' : ''}</td>
       <td class="ft-type" title="${esc(f.type_name)}">${esc(f.type_name)}${f.mode_name ? ' <span style="color:var(--text-dim);font-size:10px">[' + esc(f.mode_name) + ']</span>' : ''}</td>
       <td>${f.universe}</td>
       <td class="ft-addr">${f.address}–${addrEnd}</td>
@@ -8784,6 +8833,8 @@ async function loadConfigPage() {
   document.getElementById('cfgWebPort').value = config.web_port || 80;
   document.getElementById('cfgFrequency').value = config.subscription_frequency || 25;
   document.getElementById('cfgVdjDbPath').value = config.vdj_db_path || '';
+  const vdjCachePathEl = document.getElementById('cfgVdjCacheDbPath');
+  if (vdjCachePathEl) vdjCachePathEl.value = config.vdj_cache_db_path || '';
   document.getElementById('cfgVdjFolder').value = config.vdj_folder || '';
   document.getElementById('cfgVdjAutoMeta').checked = config.vdj_auto_meta === '1';
   document.getElementById('cfgVdjDecks').value = config.vdj_deck_count || '4';
@@ -11000,11 +11051,46 @@ document.getElementById('btnSaveVdj').addEventListener('click', () => {
     ['web_port', document.getElementById('cfgWebPort').value],
     ['subscription_frequency', document.getElementById('cfgFrequency').value],
     ['vdj_db_path', document.getElementById('cfgVdjDbPath').value],
+    ['vdj_cache_db_path', document.getElementById('cfgVdjCacheDbPath')?.value || ''],
     ['vdj_folder', document.getElementById('cfgVdjFolder').value],
     ['vdj_auto_meta', document.getElementById('cfgVdjAutoMeta').checked ? '1' : '0'],
     ['vdj_deck_count', document.getElementById('cfgVdjDecks').value],
   ], 'btnSaveVdj');
 });
+
+const btnVdjImportWaveformCacheMain = document.getElementById('btnVdjImportWaveformCache');
+if (btnVdjImportWaveformCacheMain) {
+  btnVdjImportWaveformCacheMain.addEventListener('click', async () => {
+    const progressEl = document.getElementById('cfgVdjWaveformImportProgress');
+    btnVdjImportWaveformCacheMain.disabled = true;
+    if (progressEl) progressEl.textContent = 'Starting…';
+    try {
+      const cachePath = document.getElementById('cfgVdjCacheDbPath')?.value.trim();
+      if (cachePath) {
+        await fetch('/api/config/vdj_cache_db_path', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ value: cachePath }),
+        });
+      }
+      const res = await fetch('/api/vdj/import-waveform-cache', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (progressEl) progressEl.textContent = data.error || 'Import failed to start';
+        btnVdjImportWaveformCacheMain.disabled = false;
+        return;
+      }
+      if (progressEl) progressEl.textContent = 'Import started…';
+    } catch (e) {
+      if (progressEl) progressEl.textContent = e.message;
+      btnVdjImportWaveformCacheMain.disabled = false;
+    }
+  });
+}
 
 // ═══════════════════════════════════════════════════════════════
 //  Subscriptions CRUD
@@ -12708,7 +12794,7 @@ async function loadGroups() {
 function renderGroupChips() {
   const list = document.getElementById('groupsList');
   if (fixtureGroups.length === 0) {
-    list.innerHTML = '<span style="font-size:11px;color:var(--text-dim)">No groups yet. Click "+ New Group" to create one.</span>';
+    list.innerHTML = '<span style="font-size:11px;color:var(--text-dim)">No fixture sets yet. Click "+ New set" to create one.</span>';
     return;
   }
   list.innerHTML = '';
@@ -12744,7 +12830,7 @@ function renderGroupChips() {
 }
 
 document.getElementById('btnAddGroup').addEventListener('click', async () => {
-  const name = prompt('Group name:');
+  const name = prompt('Fixture set name:');
   if (!name || !name.trim()) return;
   const colors = ['#e53935','#43a047','#1e88e5','#ff8f00','#7b1fa2','#00acc1','#fdd835','#d81b60','#78909c','#f5f5f5'];
   const color = colors[fixtureGroups.length % colors.length];

@@ -34,8 +34,10 @@ if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 process.env.DMX_DB_PATH = path.join(DATA_DIR, 'satellite.db');
 
 const db = require('../db');
+const { runWithBusyRetry } = require('../lib/sqlite-busy');
 const os2l = require('../os2l');
 const audioAnalyzer = require('../audio-analyzer');
+const vdjWaveformCache = require('../lib/vdj-waveform-cache');
 const vdjParser = require('../vdj-parser');
 const networkDrives = require('../network-drives');
 const HubClient = require('./lib/hub-client');
@@ -228,6 +230,43 @@ function analysisRowToPayload(row) {
     peak_count: row.peak_count || 0,
     analysis_version: row.analysis_version || 0,
   };
+}
+
+function hasCurrentLocalAnalysis(trackId) {
+  const row = db.getTrackAnalysis(trackId);
+  if (!row || !(row.peak_count > 0)) return null;
+  if ((row.analysis_version || 0) < audioAnalyzer.ANALYSIS_VERSION) return null;
+  return row;
+}
+
+async function pushAnalysisResultToHub(localTrack, filePath, deckNum, result) {
+  const hubTrackId = hubTrackIds.get(filePath)
+    || hubTrackIds.get(localTrack.filepath);
+  if (!hubTrackId) return;
+  const push = await hub.pushAnalysis(hubTrackId, result);
+  if (push.ok) {
+    state.stats.analyses_pushed++;
+    setDeckHubStatus(deckNum, {
+      status: 'ready',
+      hub_track_id: hubTrackId,
+      hub_sequence: !!push.data?.has_sequence,
+      hub_sequence_name: push.data?.sequence_id ? '' : '',
+      error: null,
+    });
+    if (push.data?.has_sequence) {
+      setDeckHubStatus(deckNum, { hub_sequence: true });
+    }
+    const seqNote = push.data?.sequence_generated
+      ? `, sequence generated (${push.data.cue_count || '?'} cues)`
+      : (push.data?.sequence_skipped === 'exists'
+        ? `, sequence already on hub (${push.data.cue_count || '?'} cues)`
+        : (push.data?.has_sequence ? ', sequence already on hub' : ''));
+    console.log(`[Satellite] Pushed analysis to hub for track ${hubTrackId}${seqNote}`);
+  } else {
+    state.stats.analyze_errors++;
+    setDeckHubStatus(deckNum, { status: 'error', error: push.data?.error || 'Hub push failed' });
+    console.warn(`[Satellite] Hub analysis push failed: ${push.data?.error}`);
+  }
 }
 
 async function pushLocalAnalysisToHub(localTrack, hubTrackId) {
@@ -664,8 +703,20 @@ function ensureLocalTrack(filepath, deckNum) {
     source_type: 'local',
   };
 
-  db.importTracks([stub]);
+  runWithBusyRetry(() => {
+    db.importTracks([stub]);
+  });
   return db.getTrackByPath(filepath);
+}
+
+/** One analysis at a time — avoids concurrent large writes to satellite.db. */
+let analyzeQueueTail = Promise.resolve();
+let vdjWaveformImportInProgress = false;
+
+function scheduleAnalyzeAndPush(localTrack, filePath, deckNum) {
+  analyzeQueueTail = analyzeQueueTail
+    .then(() => analyzeAndPush(localTrack, filePath, deckNum))
+    .catch(() => {});
 }
 
 async function analyzeAndPush(localTrack, filePath, deckNum) {
@@ -684,53 +735,41 @@ async function analyzeAndPush(localTrack, filePath, deckNum) {
   broadcast({ type: 'deck_update', deck: deckNum, state: state.decks[deckNum] });
 
   try {
-    const ffmpegOk = await audioAnalyzer.checkFfmpeg();
-    if (!ffmpegOk) throw new Error('ffmpeg not found');
+    const analysisCfg = getAnalysisConfig();
+    const preferVdjImported = analysisCfg.ANALYSIS_WAVEFORM_SOURCE === 'vdj'
+      || analysisCfg.USE_VDJ_WAVEFORM !== false;
 
-    const deck = state.decks[deckNum] || {};
-    let beatgridPos = localTrack.beatgrid_pos || 0;
-    if (!beatgridPos && deck.firstbeat > 0) {
-      beatgridPos = deck.firstbeat > 60 ? deck.firstbeat / 1000 : deck.firstbeat;
-    }
+    const existingRow = preferVdjImported ? hasCurrentLocalAnalysis(localTrack.id) : null;
+    let result;
+    if (existingRow) {
+      result = analysisRowToPayload(existingRow);
+      console.log(
+        `[Satellite] Using imported analysis for "${localTrack.title || localTrack.filename}" `
+        + `(${result.peak_count} peaks — run Import waveforms from cache to refresh)`,
+      );
+    } else {
+      const ffmpegOk = await audioAnalyzer.checkFfmpeg();
+      if (!ffmpegOk) throw new Error('ffmpeg not found');
 
-    console.log(`[Satellite] Analyzing "${localTrack.title || localTrack.filename}"...`);
-    const result = await audioAnalyzer.analyzeTrack(resolvedPath, {
-      bpm: localTrack.bpm || deck.bpm || 0,
-      beatgridPos,
-      anchorPoints: getAnchorPoints(localTrack),
-      fileSize: localTrack.file_size || 0,
-      config: getAnalysisConfig(),
-    });
-
-    db.upsertTrackAnalysis(localTrack.id, result);
-
-    const hubTrackId = hubTrackIds.get(resolvedPath) || hubTrackIds.get(localTrack.filepath);
-    if (hubTrackId) {
-      const push = await hub.pushAnalysis(hubTrackId, result);
-      if (push.ok) {
-        state.stats.analyses_pushed++;
-        setDeckHubStatus(deckNum, {
-          status: 'ready',
-          hub_track_id: hubTrackId,
-          hub_sequence: !!push.data?.has_sequence,
-          hub_sequence_name: push.data?.sequence_id ? '' : '',
-          error: null,
-        });
-        if (push.data?.has_sequence) {
-          setDeckHubStatus(deckNum, { hub_sequence: true });
-        }
-        const seqNote = push.data?.sequence_generated
-          ? `, sequence generated (${push.data.cue_count || '?'} cues)`
-          : (push.data?.sequence_skipped === 'exists'
-            ? `, sequence already on hub (${push.data.cue_count || '?'} cues)`
-            : (push.data?.has_sequence ? ', sequence already on hub' : ''));
-        console.log(`[Satellite] Pushed analysis to hub for track ${hubTrackId}${seqNote}`);
-      } else {
-        state.stats.analyze_errors++;
-        setDeckHubStatus(deckNum, { status: 'error', error: push.data?.error || 'Hub push failed' });
-        console.warn(`[Satellite] Hub analysis push failed: ${push.data?.error}`);
+      const deck = state.decks[deckNum] || {};
+      let beatgridPos = localTrack.beatgrid_pos || 0;
+      if (!beatgridPos && deck.firstbeat > 0) {
+        beatgridPos = deck.firstbeat > 60 ? deck.firstbeat / 1000 : deck.firstbeat;
       }
+
+      console.log(`[Satellite] Analyzing "${localTrack.title || localTrack.filename}"...`);
+      result = await audioAnalyzer.analyzeTrack(resolvedPath, {
+        bpm: localTrack.bpm || deck.bpm || 0,
+        beatgridPos,
+        anchorPoints: getAnchorPoints(localTrack),
+        fileSize: localTrack.file_size || 0,
+        config: analysisCfg,
+      });
+
+      db.upsertTrackAnalysis(localTrack.id, result);
     }
+
+    await pushAnalysisResultToHub(localTrack, resolvedPath, deckNum, result);
 
     broadcast({
       type: 'analysis_complete',
@@ -791,7 +830,7 @@ async function syncTrackToHub(localTrack, filePath, deckNum, { resync = false } 
   broadcast({ type: 'deck_update', deck: deckNum, state: state.decks[deckNum] });
 
   if (res.data.needs_analysis) {
-    setImmediate(() => analyzeAndPush(localTrack, filePath, deckNum));
+    scheduleAnalyzeAndPush(localTrack, filePath, deckNum);
   } else if (resync && !res.data.has_sequence && res.data.has_analysis) {
     setImmediate(() => pushLocalAnalysisToHub(localTrack, hubTrackId));
   } else if (res.data.has_sequence) {
@@ -1090,6 +1129,47 @@ app.post('/api/hub/ping', async (req, res) => {
   state.hub_connected = result.ok;
   state.hub_last_error = result.ok ? null : result.data?.error;
   res.json({ ok: result.ok, hub: hubRegistry._publicHub(active), error: state.hub_last_error });
+});
+
+app.post('/api/vdj/import-waveform-cache', (req, res) => {
+  if (vdjWaveformImportInProgress) {
+    return res.status(409).json({ error: 'Waveform cache import already running' });
+  }
+  const onlyMissing = !(req.body && req.body.force);
+  res.json({ ok: true, started: true, onlyMissing });
+
+  (async () => {
+    vdjWaveformImportInProgress = true;
+    try {
+      const tracks = db.getTracksForWaveformCacheImport();
+      console.log(`[Satellite] Importing waveforms from cache.db for ${tracks.length} local track(s)…`);
+      broadcast({ type: 'waveform_cache_import', phase: 'started', total: tracks.length });
+      const result = vdjWaveformCache.importWaveformsForTracks(tracks, {
+        config: getAnalysisConfig(),
+        vdjDbPath: config.vdj_db_path || db.getConfig('vdj_db_path') || '',
+        onlyMissing,
+        getAnchorPoints,
+        upsertAnalysis: (trackId, data) => db.upsertTrackAnalysis(trackId, data),
+        onProgress: ({ done, total, imported }) => {
+          broadcast({ type: 'waveform_cache_import', phase: 'progress', done, total, imported });
+        },
+      });
+      if (result.ok && !result.cancelled) {
+        console.log(
+          `[Satellite] Waveform cache import: ${result.imported} imported, `
+          + `${result.skippedHasAnalysis} already had analysis, ${result.skippedNoCacheRow} not in cache`,
+        );
+      } else if (result.error) {
+        console.warn(`[Satellite] Waveform cache import: ${result.error}`);
+      }
+      broadcast({ type: 'waveform_cache_import', phase: 'done', ...result });
+    } catch (e) {
+      console.error(`[Satellite] Waveform cache import failed: ${e.message}`);
+      broadcast({ type: 'waveform_cache_import', phase: 'error', error: e.message });
+    } finally {
+      vdjWaveformImportInProgress = false;
+    }
+  })();
 });
 
 app.post('/api/tracks/import', (req, res) => {

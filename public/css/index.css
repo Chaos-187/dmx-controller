@@ -884,6 +884,8 @@ button.fx-pal-preset.btn.btn-secondary { border-style: dashed !important; }
   background: rgba(255, 213, 79, .14);
   box-shadow: inset 3px 0 0 #ffd54f;
 }
+.fixtures-table tr.fixture-disabled td { opacity: 0.5; }
+.fixtures-table tr.fixture-disabled .ft-name { text-decoration: line-through; color: var(--text-dim); }
 .fixtures-table .ft-name { font-weight: 600; color: var(--text); max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
 .fixtures-table .ft-type { color: var(--cyan); font-size: 11px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
 .fixtures-table .ft-addr { font-family: monospace; font-size: 11px; }

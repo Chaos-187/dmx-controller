@@ -350,6 +350,10 @@
     <div class="card">
       <h2>Decks</h2>
       <p class="hint">Live from VirtualDJ via OS2L. Hub line shows sync, analysis, and sequence readiness.</p>
+      <div class="btn-row" style="margin:0 0 12px">
+        <button class="secondary" type="button" id="importWaveformCacheBtnStatus" title="Read Cache\cache.db once into satellite.db (no read on deck load)">Import cache</button>
+        <span id="importCacheStatusHint" class="hint" style="margin:0"></span>
+      </div>
       <div class="deck-grid" id="deckGrid"><div class="muted" style="padding:12px;border-radius:10px">Loading…</div></div>
     </div>
   </div>
@@ -449,7 +453,7 @@
       </div>
       <div class="row">
         <div class="field" style="display:flex;align-items:center;gap:10px;margin-top:4px">
-          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin:0"><input type="checkbox" id="useVdjWaveform" checked style="width:18px;height:18px"> Prefer VirtualDJ <code>Cache\cache.db</code> waveforms (sharper than ffmpeg)</label>
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin:0"><input type="checkbox" id="useVdjWaveform" checked style="width:18px;height:18px"> Prefer <strong>imported</strong> VDJ waveforms when pushing to hub (import cache below; otherwise ffmpeg)</label>
         </div>
       </div>
       <div class="row">
@@ -471,6 +475,7 @@
       </div>
       <div class="btn-row">
         <button class="secondary" id="importBtn">Import VDJ library</button>
+        <button class="secondary" id="importWaveformCacheBtn">Import cache</button>
         <button class="secondary" id="syncBtn">Sync unanalyzed to active hub</button>
       </div>
       <p id="libMsg" class="hint"></p>
@@ -724,6 +729,8 @@
           const vdj = msg.vdj_deck != null ? msg.vdj_deck : prev.vdj_deck;
           decksCache[num] = enrichDeckEntry(num, { ...prev, ...msg.state, vdj_deck: vdj });
           renderDecks(decksCache);
+        } else if (msg.type === 'waveform_cache_import') {
+          handleWaveformCacheImportWs(msg);
         }
       };
       ws.onclose = () => { setTimeout(connectStatusWs, 2500); };
@@ -942,6 +949,67 @@
         libMsg.textContent = 'VirtualDJ database.xml not found in default locations.';
       }
     };
+
+    const importWaveformCacheBtn = document.getElementById('importWaveformCacheBtn');
+    const importWaveformCacheBtnStatus = document.getElementById('importWaveformCacheBtnStatus');
+    const importCacheStatusHint = document.getElementById('importCacheStatusHint');
+
+    function setWaveformCacheButtonsDisabled(disabled) {
+      [importWaveformCacheBtn, importWaveformCacheBtnStatus].forEach((b) => {
+        if (b) b.disabled = disabled;
+      });
+    }
+
+    function setWaveformCacheStatusText(text) {
+      if (importCacheStatusHint) importCacheStatusHint.textContent = text || '';
+      if (libMsg && activeTab === 'settings') libMsg.textContent = text || '';
+    }
+
+    function handleWaveformCacheImportWs(msg) {
+      if (msg.phase === 'started') {
+        setWaveformCacheButtonsDisabled(true);
+        setWaveformCacheStatusText(`Importing cache (0 / ${msg.total || '?'})…`);
+      } else if (msg.phase === 'progress') {
+        setWaveformCacheStatusText(`Importing cache (${msg.done} / ${msg.total}, ${msg.imported || 0} new)…`);
+      } else if (msg.phase === 'done') {
+        setWaveformCacheButtonsDisabled(false);
+        if (msg.error) {
+          setWaveformCacheStatusText(`Import failed: ${msg.error}`);
+        } else {
+          setWaveformCacheStatusText(
+            `Done: ${msg.imported || 0} imported, ${msg.skippedHasAnalysis || 0} had analysis, ${msg.skippedNoCacheRow || 0} not in cache.`,
+          );
+        }
+      } else if (msg.phase === 'error') {
+        setWaveformCacheButtonsDisabled(false);
+        setWaveformCacheStatusText(`Import failed: ${msg.error || 'unknown error'}`);
+      }
+    }
+
+    async function startWaveformCacheImport() {
+      setWaveformCacheStatusText('Starting…');
+      setWaveformCacheButtonsDisabled(true);
+      try {
+        const r = await (await fetch('/api/vdj/import-waveform-cache', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+        })).json();
+        if (r.error) {
+          setWaveformCacheStatusText(r.error);
+          setWaveformCacheButtonsDisabled(false);
+        } else if (!r.started) {
+          setWaveformCacheStatusText('Import could not be started.');
+          setWaveformCacheButtonsDisabled(false);
+        }
+      } catch (e) {
+        setWaveformCacheStatusText(e.message);
+        setWaveformCacheButtonsDisabled(false);
+      }
+    }
+
+    if (importWaveformCacheBtn) importWaveformCacheBtn.onclick = () => startWaveformCacheImport();
+    if (importWaveformCacheBtnStatus) importWaveformCacheBtnStatus.onclick = () => startWaveformCacheImport();
 
     importBtn.onclick = async () => {
       libMsg.textContent = 'Importing…';

@@ -81,6 +81,9 @@
     <button class="config-sidebar-btn" data-cfgtab="fixture-library">
       <span class="sidebar-icon">&#128161;</span> Fixture Library
     </button>
+    <button class="config-sidebar-btn" data-cfgtab="fixtures-rig">
+      <span class="sidebar-icon">&#128268;</span> Fixtures &amp; Sets
+    </button>
     <button class="config-sidebar-btn" data-cfgtab="gobo-sets">
       <span class="sidebar-icon">&#9670;</span> Gobo Sets
     </button>
@@ -587,7 +590,7 @@
           </div>
           <div class="config-card">
             <h4>VirtualDJ — Waveform cache</h4>
-            <p class="config-desc" style="margin-bottom:8px">Import pre-rendered waveforms from <code>Cache\cache.db</code> (same detail as the VDJ browser). Beats and sections use track BPM from the library; no ffmpeg required for the waveform itself.</p>
+            <p class="config-desc" style="margin-bottom:8px">One-time/batch import of pre-rendered waveforms from <code>Cache\cache.db</code> into the hub database (same detail as the VDJ browser). VirtualDJ is not read when a deck loads — use this button (or run after library import). Beats and sections use track BPM from the library.</p>
             <div class="config-row">
               <label>cache.db path</label>
               <input type="text" id="cfgVdjCacheDbPath" style="width:100%;max-width:500px" placeholder="Auto-detect beside database.xml (…\VirtualDJ\Cache\cache.db)">
@@ -595,8 +598,8 @@
             <div class="config-row">
               <label>With library import</label>
               <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-                <input type="checkbox" id="cfgVdjImportWaveformCache" style="width:16px;height:16px;accent-color:var(--accent)" checked>
-                <span style="font-size:12px">Import waveforms from cache after each VDJ library import</span>
+                <input type="checkbox" id="cfgVdjImportWaveformCache" style="width:16px;height:16px;accent-color:var(--accent)">
+                <span style="font-size:12px">Also run waveform cache import automatically after each VDJ library import</span>
               </label>
             </div>
             <div class="config-row">
@@ -605,7 +608,7 @@
             </div>
             <div class="config-row" style="align-items:center">
               <label></label>
-              <button type="button" class="btn btn-secondary btn-sm" id="btnVdjImportWaveformCache">Import waveforms from cache now</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnVdjImportWaveformCache">Import cache</button>
               <span class="config-hint" id="cfgVdjWaveformImportProgress" style="margin-left:8px"></span>
             </div>
           </div>
@@ -1172,7 +1175,7 @@
             <div class="export-cb-list">
               <label><input type="checkbox" class="export-cb" value="fixture_types" checked style="accent-color:var(--accent)"> Fixture Library</label>
               <label><input type="checkbox" class="export-cb" value="fixtures" checked style="accent-color:var(--accent)"> Fixtures</label>
-              <label><input type="checkbox" class="export-cb" value="groups" checked style="accent-color:var(--accent)"> Groups</label>
+              <label><input type="checkbox" class="export-cb" value="groups" checked style="accent-color:var(--accent)"> Fixture sets</label>
               <label><input type="checkbox" class="export-cb" value="effects" checked style="accent-color:var(--accent)"> Effects</label>
               <label><input type="checkbox" class="export-cb" value="mover_presets" checked style="accent-color:var(--accent)"> Mover Presets</label>
               <label><input type="checkbox" class="export-cb" value="scenes" checked style="accent-color:var(--accent)"> Scenes</label>
@@ -1190,7 +1193,7 @@
               <div class="import-cb-list" style="margin-top:12px">
                 <label><input type="checkbox" class="import-cb" value="fixture_types" checked style="accent-color:var(--accent)"> Fixture Library</label>
                 <label><input type="checkbox" class="import-cb" value="fixtures" checked style="accent-color:var(--accent)"> Fixtures</label>
-                <label><input type="checkbox" class="import-cb" value="groups" checked style="accent-color:var(--accent)"> Groups</label>
+                <label><input type="checkbox" class="import-cb" value="groups" checked style="accent-color:var(--accent)"> Fixture sets</label>
                 <label><input type="checkbox" class="import-cb" value="effects" checked style="accent-color:var(--accent)"> Effects</label>
                 <label><input type="checkbox" class="import-cb" value="mover_presets" checked style="accent-color:var(--accent)"> Mover Presets</label>
                 <label><input type="checkbox" class="import-cb" value="scenes" checked style="accent-color:var(--accent)"> Scenes</label>
@@ -1308,7 +1311,7 @@
             <thead><tr><th>Setting</th><th style="width:200px">Value</th></tr></thead>
             <tbody>
               <tr>
-                <td><strong>Waveform analysis source</strong><div style="font-size:11px;color:var(--text-dim);margin-top:2px"><strong>VirtualDJ cache</strong> uses <code>cache.db</code> when analyzing or importing (fallback to ffmpeg if a track is missing from cache). <strong>ffmpeg</strong> always decodes audio — slower but self-contained.</div></td>
+                <td><strong>Waveform analysis source</strong><div style="font-size:11px;color:var(--text-dim);margin-top:2px"><strong>VirtualDJ cache</strong> uses waveforms you imported with <em>Import waveforms from cache</em> (DJ Software → VirtualDJ). Live re-analyze uses ffmpeg. <strong>ffmpeg</strong> always decodes audio — slower but self-contained.</div></td>
                 <td>
                   <select id="settingAnalysisWaveformSource" style="width:100%;font-size:12px;padding:6px 8px;border-radius:6px;border:1px solid var(--panel-border);background:var(--panel-bg);color:var(--text)">
                     <option value="vdj">VirtualDJ cache (recommended)</option>
@@ -1503,6 +1506,24 @@
         <div style="margin-top:14px;display:flex;gap:8px">
           <button type="button" class="btn btn-primary" id="btnSaveGoboSet">Save set</button>
         </div>
+      </div>
+    </div>
+
+    <!-- ═══ Fixtures & Sets ═══ -->
+    <div class="config-sub-page" id="cfgpage-fixtures-rig">
+      <div class="config-section">
+        <h3><span class="section-icon">&#128268;</span> Fixture sets</h3>
+        <p class="config-desc">Group fixtures for coordinated effects and filtering. Patched fixtures also live on the main <strong>Fixtures</strong> tab — edits here stay in sync.</p>
+        <button type="button" class="btn btn-secondary btn-sm" id="cfgBtnAddFixtureSet">+ New set</button>
+        <div id="cfgFixtureSetsList" class="groups-list" style="margin-top:12px;min-height:32px"></div>
+      </div>
+      <div class="config-section" style="margin-top:24px">
+        <h3>Installed fixtures</h3>
+        <p class="config-desc">Turn fixtures <strong>off</strong> when they are not in the rig (spares, seasonal, or repair). Disabled fixtures are excluded from sequences, generator, and DMX output; channels are cleared when disabled.</p>
+        <table class="subs-table" style="margin-top:12px">
+          <thead><tr><th>On</th><th>ID</th><th>Name</th><th>Type</th><th>Address</th><th>Sets</th></tr></thead>
+          <tbody id="cfgFixturesRigBody"><tr><td colspan="6" style="color:var(--text-dim)">Loading…</td></tr></tbody>
+        </table>
       </div>
     </div>
 
