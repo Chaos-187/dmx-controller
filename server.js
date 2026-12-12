@@ -4844,6 +4844,19 @@ app.post('/api/touch-actions/auto-populate', (req, res) => {
   }
 });
 
+// ─── Sequence playback helpers (before /api/sequences/:id router) ───────────
+app.get('/api/sequences/playback-status', (req, res) => {
+  res.json({ anyPlaying: isAnySequencePlaying(), ...getSequenceOutputOwnerSnapshot() });
+});
+
+app.get('/api/sequences/output-owner', (req, res) => {
+  res.json(getSequenceOutputOwnerSnapshot());
+});
+
+app.post('/api/sequences/output-owner', (req, res) => {
+  res.json(applySequenceOutputOwner(req.body || {}));
+});
+
 // ─── Sequences API (extracted to sequence-routes.js) ────────────────────────
 const sequenceGenerator = require('./sequence-generator');
 const sequenceRoutes = require('./sequence-routes');
@@ -5119,18 +5132,6 @@ function cancelAllFixtureIdentify() {
     cancelFixtureIdentify(fid);
   }
 }
-
-app.get('/api/sequences/playback-status', (req, res) => {
-  res.json({ anyPlaying: isAnySequencePlaying(), ...getSequenceOutputOwnerSnapshot() });
-});
-
-app.get('/api/sequences/output-owner', (req, res) => {
-  res.json(getSequenceOutputOwnerSnapshot());
-});
-
-app.post('/api/sequences/output-owner', (req, res) => {
-  res.json(applySequenceOutputOwner(req.body || {}));
-});
 
 app.post('/api/fixtures/:id/identify', (req, res) => {
   const result = startFixtureIdentify(+req.params.id);

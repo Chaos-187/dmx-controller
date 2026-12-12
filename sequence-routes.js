@@ -307,7 +307,13 @@ router.post('/api/sequences/regenerate-stale', async (req, res) => {
 });
 
 router.get('/api/sequences/:id', (req, res) => {
-  const s = _db.getSequence(+req.params.id);
+  const raw = req.params.id;
+  if (raw === 'output-owner' || raw === 'playback-status' || raw === 'generate-options' || raw === 'stale-summary') {
+    return res.status(404).json({ error: 'Not found' });
+  }
+  const id = +raw;
+  if (!Number.isFinite(id) || id <= 0) return res.status(404).json({ error: 'Not found' });
+  const s = _db.getSequence(id);
   s ? res.json(s) : res.status(404).json({ error: 'Not found' });
 });
 

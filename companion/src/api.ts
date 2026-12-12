@@ -393,14 +393,30 @@ export class DmxControllerClient {
 		this.sequences = sequences
 	}
 
+	private async fetchOptional<T>(path: string, fallback: T): Promise<T> {
+		try {
+			return await this.fetch<T>(path)
+		} catch (err) {
+			const msg = (err as Error).message || ''
+			if (msg.includes('404')) {
+				this.log('debug', `Optional ${path} not available on hub — using defaults`)
+				return fallback
+			}
+			throw err
+		}
+	}
+
 	async syncState(): Promise<void> {
 		const [output, scene, effects, touch, mirrorSpin, seqOut] = await Promise.all([
 			this.fetch<{ enabled: boolean }>('/api/dmx/output'),
 			this.fetch<{ activeSceneId: number | null }>('/api/scenes/active'),
 			this.fetch<{ slots: DmxState['effectSlots'] }>('/api/effects/status'),
 			this.fetch<{ disabledFixtures?: number[]; companionColorPushMode?: boolean; companionColorHoldMode?: boolean; seqNoMirrorSpin?: boolean }>('/api/touch/state'),
-			this.fetch<{ blocked?: boolean }>('/api/companion/mirror-spin'),
-			this.fetch<{ deck?: number | null; auto?: boolean }>('/api/sequences/output-owner'),
+			this.fetchOptional<{ blocked?: boolean }>('/api/companion/mirror-spin', {}),
+			this.fetchOptional<{ deck?: number | null; auto?: boolean }>('/api/sequences/output-owner', {
+				deck: null,
+				auto: true,
+			}),
 		])
 		this.state.dmxOutput = !!output.enabled
 		this.state.activeSceneId = scene.activeSceneId
