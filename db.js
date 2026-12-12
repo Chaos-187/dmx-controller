@@ -4486,6 +4486,11 @@ function getGoboSets() {
   return db.prepare('SELECT * FROM gobo_sets ORDER BY name').all();
 }
 
+function findGoboSetByName(name) {
+  if (!name || !String(name).trim()) return null;
+  return db.prepare('SELECT * FROM gobo_sets WHERE TRIM(name) = TRIM(?) COLLATE NOCASE').get(String(name).trim());
+}
+
 /** Fixture types that use each gobo set as type default (for search / display). */
 function getGoboSetFixtureTypeLinks() {
   const rows = db.prepare(
@@ -6150,7 +6155,7 @@ module.exports = {
   createLedSmokeMachineFixtureType,
   getColorWheelMap, getAllColorWheelMaps, setColorWheelMap, deleteColorWheelMap,
   getGoboWheelMap, getAllGoboWheelMaps, setGoboWheelMap, deleteGoboWheelMap,
-  getGoboSets, getGoboSet, getGoboSetSlots, getGoboSetFixtureTypeLinks,
+  getGoboSets, getGoboSet, findGoboSetByName, getGoboSetSlots, getGoboSetFixtureTypeLinks,
   createGoboSet, updateGoboSet, duplicateGoboSet, setGoboSetSlots, deleteGoboSet,
   setFixtureTypeDefaultGoboSet, resolveFixtureGoboSetId, getAllGoboSetSlotMaps,
   getFixtures, getFixture, createFixture, createFixtureBatch, updateFixture, toggleFixtureEnabled, deleteFixture, updateFixtureRigPositions,

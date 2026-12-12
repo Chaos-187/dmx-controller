@@ -128,6 +128,9 @@ function registerRoutes(app) {
           deck: data.deck,
         });
         return res.json(result);
+      } else if (action_type === 'gobo_clear') {
+        console.log('[Companion] gobo_clear — releasing live gobo overrides');
+        mode = mode || 'on';
       } else if (action_type === 'gobo') {
         if (!getFixtureChannelMapCached) {
           return res.status(503).json({ error: 'Fixture map not available' });

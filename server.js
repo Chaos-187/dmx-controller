@@ -1482,6 +1482,47 @@ app.get('/api/gobo-sets', (req, res) => {
   }
 });
 
+const goboSetIo = require('./lib/gobo-set-io');
+
+app.get('/api/gobo-sets/export', (req, res) => {
+  try {
+    const idParam = req.query.id;
+    if (idParam != null && idParam !== '') {
+      const id = +idParam;
+      const set = db.getGoboSet(id);
+      if (!set) return res.status(404).json({ error: 'Not found' });
+      const payload = goboSetIo.buildExportPayload(set);
+      const filename = goboSetIo.exportFilename(set.name);
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      return res.send(JSON.stringify(payload, null, 2));
+    }
+    const all = db.getGoboSets().map((s) => db.getGoboSet(s.id)).filter(Boolean);
+    const payload = goboSetIo.buildExportPayload(all);
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="gobo-sets-export.json"');
+    res.send(JSON.stringify(payload, null, 2));
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/gobo-sets/import', (req, res) => {
+  try {
+    const body = req.body || {};
+    const on_name_conflict = ['replace', 'create', 'skip'].includes(body.on_name_conflict)
+      ? body.on_name_conflict
+      : 'replace';
+    const parsed = goboSetIo.parseImportPayload(body.data != null ? body.data : body);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const results = goboSetIo.applyGoboSetImport(db, parsed.sets, { on_name_conflict });
+    invalidateFixtureChannelMapCache();
+    res.json({ ok: true, results, imported: results.filter((r) => r.action !== 'skipped' && r.action !== 'error').length });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 function fixturesForGoboConfigPreview({ gobo_set_id, fixture_type_id }) {
   const all = getFixtureChannelMapCached();
   return all.filter((f) => {

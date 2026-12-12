@@ -1485,6 +1485,10 @@
           <select id="goboSetPicker" style="flex:1;min-width:200px;max-width:420px"></select>
           <button type="button" class="btn btn-secondary btn-sm" id="btnNewGoboSet">+ New set</button>
           <button type="button" class="btn btn-secondary btn-sm" id="btnDuplicateGoboSet" title="Copy selected set and all slots">Duplicate</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnExportGoboSet" title="Download selected set as JSON">Export</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnExportAllGoboSets" title="Download all gobo sets">Export all</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnImportGoboSet" title="Import JSON from another hub or backup">Import…</button>
+          <input type="file" id="goboSetImportFile" accept=".json,application/json" hidden>
           <button type="button" class="btn btn-secondary btn-sm" id="btnDeleteGoboSet" title="Delete selected set">Delete</button>
         </div>
         <div class="gobo-set-meta-grid">

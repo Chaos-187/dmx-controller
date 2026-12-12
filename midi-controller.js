@@ -41,6 +41,8 @@ const {
 const {
   resolveGoboDmxFromPayload,
   resolveGoboExtrasFromPayload,
+  resolveGoboClearDmxForFixture,
+  resolveGoboClearExtrasForFixture,
   prismDmxForGoboApply,
   fixtureMatchesGoboTarget,
 } = require('./lib/gobo-control');
@@ -1111,7 +1113,11 @@ function sendGoboToDmx(actionData, activate) {
 
   if (!activate) {
     const prevIds = [...touchOverrides.goboOverrideFixtures];
+    const prevIdSet = new Set(prevIds.map((id) => normalizeGoboFixtureId(id)));
     const colorIds = [];
+    const channelUpdates = {};
+    const seqPlaying = !!isAnySequencePlaying?.();
+
     for (const id of prevIds) {
       const ov = touchOverrides.goboOverrideByFixture?.get(id)
         || touchOverrides.goboOverrideByFixture?.get(Number(id));
@@ -1119,15 +1125,52 @@ function sendGoboToDmx(actionData, activate) {
       touchOverrides.colorOverrideFixtures.delete(id);
       touchOverrides.colorOverrideFixtures.delete(Number(id));
     }
+
+    if (!seqPlaying && prevIdSet.size) {
+      for (const fix of channelMap) {
+        const fid = normalizeGoboFixtureId(fix.id);
+        if (!prevIdSet.has(fid) && !prevIdSet.has(fix.id)) continue;
+        const dmxVal = resolveGoboClearDmxForFixture(fix);
+        const extras = resolveGoboClearExtrasForFixture(fix);
+        const u = fix.universe;
+        if (!channelUpdates[u]) channelUpdates[u] = {};
+        const goboCh = fix.channels.find((c) => c.type === 'gobo');
+        if (goboCh) channelUpdates[u][goboCh.dmx_address] = dmxVal;
+        if (extras.gobo_rotation != null) {
+          const rotCh = fix.channels.find((c) => c.type === 'gobo_rotation');
+          if (rotCh) channelUpdates[u][rotCh.dmx_address] = extras.gobo_rotation;
+        }
+        const prismCh = fix.channels.find((c) => c.type === 'prism');
+        if (prismCh) channelUpdates[u][prismCh.dmx_address] = prismDmxForGoboApply({ prism: null }, prismCh);
+        if (extras.focus != null) {
+          const focusCh = fix.channels.find((c) => c.type === 'focus');
+          if (focusCh) channelUpdates[u][focusCh.dmx_address] = extras.focus;
+        }
+      }
+    }
+
     touchOverrides.activeGoboOverride = null;
     touchOverrides.goboOverrideFixtures.clear();
     if (touchOverrides.goboOverrideByFixture) touchOverrides.goboOverrideByFixture.clear();
-    if (colorIds.length && getDmxOutputEnabled() && !isAnySequencePlaying?.()) {
-      sendColorToDmx(0, 0, 0, 0, null, false, colorIds);
+
+    if (getDmxOutputEnabled()) {
+      for (const [u, chMap] of Object.entries(channelUpdates)) {
+        const channels = Object.entries(chMap).map(([ch, val]) => ({ ch: +ch, val }));
+        if (channels.length > 0) {
+          artnetServer.setChannels(+u, channels);
+          dmxUsbServer.setChannels(+u, channels);
+        }
+      }
+      if (colorIds.length && !seqPlaying) {
+        sendColorToDmx(0, 0, 0, 0, null, false, colorIds);
+      }
     }
+
     broadcast({ type: 'goboOverride', active: false, goboByFixture: {} });
-    if (prevIds.length && isAnySequencePlaying?.()) {
+    if (prevIds.length && seqPlaying) {
       nudgeActiveSequenceFrames?.();
+    } else if (prevIds.length) {
+      console.log(`[Gobo] Cleared override on ${prevIds.length} fixture(s), restored open wheel`);
     }
     return affectedIds;
   }
@@ -1458,7 +1501,7 @@ function executeMidiAction(mapping, isOn) {
     }
 
     case 'gobo_clear': {
-      if (activate) sendGoboToDmx({}, false);
+      sendGoboToDmx(actionData, false);
       broadcast({ type: 'midi_action', action: 'gobo_clear', mapping: mapping.name, active: false });
       break;
     }

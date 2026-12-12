@@ -6624,6 +6624,94 @@ document.getElementById('btnDuplicateGoboSet')?.addEventListener('click', async 
   if (err) { err.textContent = 'Duplicated.'; err.style.color = 'var(--green)'; setTimeout(() => { err.textContent = ''; err.style.color = ''; }, 2000); }
 });
 
+function downloadGoboSetExportBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+document.getElementById('btnExportGoboSet')?.addEventListener('click', async () => {
+  if (!_goboSetEditId) return showError('goboSetError', 'Select a gobo set to export');
+  try {
+    const res = await fetch('/api/gobo-sets/export?id=' + encodeURIComponent(_goboSetEditId));
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return showError('goboSetError', err.error || 'Export failed');
+    }
+    const dispo = res.headers.get('Content-Disposition') || '';
+    const m = /filename="([^"]+)"/.exec(dispo);
+    const filename = m ? m[1] : 'gobo-set.json';
+    const blob = await res.blob();
+    downloadGoboSetExportBlob(blob, filename);
+  } catch (e) {
+    showError('goboSetError', e.message || 'Export failed');
+  }
+});
+
+document.getElementById('btnExportAllGoboSets')?.addEventListener('click', async () => {
+  try {
+    const res = await fetch('/api/gobo-sets/export');
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return showError('goboSetError', err.error || 'Export failed');
+    }
+    const blob = await res.blob();
+    downloadGoboSetExportBlob(blob, 'gobo-sets-export.json');
+  } catch (e) {
+    showError('goboSetError', e.message || 'Export failed');
+  }
+});
+
+document.getElementById('btnImportGoboSet')?.addEventListener('click', () => {
+  document.getElementById('goboSetImportFile')?.click();
+});
+
+document.getElementById('goboSetImportFile')?.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  let data;
+  try {
+    data = JSON.parse(await file.text());
+  } catch {
+    return showError('goboSetError', 'Invalid JSON file');
+  }
+  const setCount = data.gobo_set ? 1 : (Array.isArray(data.gobo_sets) ? data.gobo_sets.length : 0);
+  if (!setCount) return showError('goboSetError', 'No gobo_set or gobo_sets in file');
+  const mode = confirm(
+    `Import ${setCount} gobo set(s) from "${file.name}"?\n\n`
+    + 'OK = replace existing sets with the same name.\n'
+    + 'Cancel = create new sets (rename if name already exists).',
+  ) ? 'replace' : 'create';
+  const res = await fetch('/api/gobo-sets/import', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ data, on_name_conflict: mode }),
+  });
+  const result = await res.json();
+  if (result.error) return showError('goboSetError', result.error);
+  const summary = (result.results || [])
+    .map((r) => `${r.name}: ${r.action}${r.error ? ` (${r.error})` : ''}`)
+  .join('\n');
+  await loadGoboSetsConfig();
+  const firstId = result.results?.find((r) => r.id)?.id;
+  if (firstId) {
+    renderGoboSetPicker(firstId);
+    const picker = document.getElementById('goboSetPicker');
+    if (picker) picker.value = String(firstId);
+    await loadGoboSetIntoEditor(firstId);
+  }
+  const err = document.getElementById('goboSetError');
+  if (err) {
+    err.style.color = 'var(--green)';
+    err.textContent = `Imported ${result.imported || 0}. ${summary.replace(/\n/g, ' · ')}`;
+    setTimeout(() => { err.textContent = ''; err.style.color = ''; }, 5000);
+  }
+});
+
 document.getElementById('btnDeleteGoboSet')?.addEventListener('click', async () => {
   if (!_goboSetEditId) return;
   if (!confirm('Delete this gobo set? Remove assignments from fixtures, groups, and types first.')) return;
