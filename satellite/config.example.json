@@ -6,6 +6,8 @@
   "vdj_deck_map": [1, 3],
   "subscription_frequency": 25,
   "auto_analyze": true,
+  "use_vdj_waveform": true,
+  "vdj_cache_db_path": "",
   "vdj_db_path": "W:\\VirtualDJ\\database.xml",
   "network_drives": [
     {

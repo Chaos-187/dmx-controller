@@ -1167,6 +1167,10 @@ app.post('/api/dj/provider-settings', async (req, res) => {
         if (v.vdj_auto_meta != null) db.setConfig('vdj_auto_meta', v.vdj_auto_meta ? '1' : '0');
         if (v.vdj_deck_count != null) db.setConfig('vdj_deck_count', String(v.vdj_deck_count));
         if (v.vdj_import_mode != null) db.setConfig('vdj_import_mode', String(v.vdj_import_mode));
+        if (v.vdj_cache_db_path != null) db.setConfig('vdj_cache_db_path', String(v.vdj_cache_db_path).trim());
+        if (v.vdj_import_waveform_cache != null) {
+          db.setConfig('vdj_import_waveform_cache', v.vdj_import_waveform_cache ? '1' : '0');
+        }
         if (v.now_playing_enabled != null) db.setConfig('now_playing_enabled', v.now_playing_enabled ? '1' : '0');
         if (v.now_playing_base_url != null) db.setConfig('now_playing_base_url', String(v.now_playing_base_url));
         if (v.now_playing_event_id != null) db.setConfig('now_playing_event_id', String(v.now_playing_event_id));
@@ -3726,6 +3730,14 @@ app.get('/api/vdj/import-status', (req, res) => {
     res.json({
       mode: getVdjImportMode(),
       inProgress: vdjImportInProgress,
+      waveformImportInProgress: vdjWaveformImportInProgress,
+      importWaveformCacheOnLibraryImport: db.getConfig('vdj_import_waveform_cache') !== '0',
+      waveformCachePath: vdjWaveformCache.resolveCacheDbPath(
+        db.getConfig('vdj_cache_db_path'),
+        db.getConfig('vdj_db_path'),
+      ),
+      waveformImportLastAt: db.getConfig('vdj_waveform_import_last_at') || '0',
+      waveformImportLastCount: parseInt(db.getConfig('vdj_waveform_import_last_count') || '0', 10),
       plan,
       trackCount: importStats.hubCount,
       ...importStats,
@@ -3735,6 +3747,20 @@ app.get('/api/vdj/import-status', (req, res) => {
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
+});
+
+app.post('/api/vdj/import-waveform-cache', (req, res) => {
+  if (vdjWaveformImportInProgress) {
+    return res.status(409).json({ error: 'Waveform cache import already running' });
+  }
+  if (isAlternateDjProviderActive()) {
+    return res.status(400).json({ error: 'Not available while another DJ provider is active' });
+  }
+  const onlyMissing = !(req.body && req.body.force);
+  res.json({ ok: true, started: true, onlyMissing });
+  runVdjWaveformCacheImport({ onlyMissing, updateBootStep: false }).catch((e) => {
+    console.error(`[VDJ] Waveform cache import failed: ${e.message}`);
+  });
 });
 
 app.post('/api/vdj/import', (req, res) => {
@@ -3817,12 +3843,23 @@ app.get('/api/tracks/:id/analysis', (req, res) => {
 });
 
 // Build analysis config from persisted app settings (always returns full object)
+function resolveAnalysisWaveformSource() {
+  const mode = db.getConfig('analysis_waveform_source');
+  if (mode === 'ffmpeg' || mode === 'vdj') return mode;
+  return db.getConfig('analysis_use_vdj_waveform') === '0' ? 'ffmpeg' : 'vdj';
+}
+
 function getAnalysisConfig() {
+  const waveformSource = resolveAnalysisWaveformSource();
   return {
     TARGET_PEAKS: parseInt(db.getConfig('analysis_target_peaks') || '2000', 10),
     DECODE_SAMPLE_RATE: parseInt(db.getConfig('analysis_sample_rate') || '22050', 10),
     SECTION_SENSITIVITY: parseFloat(db.getConfig('analysis_section_sensitivity') || '1.2'),
     NORMALIZE_PERCENTILE: parseInt(db.getConfig('analysis_normalize_pct') || '99', 10),
+    ANALYSIS_WAVEFORM_SOURCE: waveformSource,
+    USE_VDJ_WAVEFORM: waveformSource === 'vdj',
+    VDJ_CACHE_DB_PATH: db.getConfig('vdj_cache_db_path') || '',
+    VDJ_DB_PATH: db.getConfig('vdj_db_path') || '',
   };
 }
 
@@ -7370,6 +7407,46 @@ async function autoConnectUsbDevices() {
 }
 
 let vdjImportInProgress = false;
+let vdjWaveformImportInProgress = false;
+const vdjWaveformCache = require('./lib/vdj-waveform-cache');
+
+async function runVdjWaveformCacheImport({ signal, updateBootStep = false, onlyMissing = true } = {}) {
+  if (vdjWaveformImportInProgress) {
+    return { skipped: true, reason: 'Waveform cache import already running' };
+  }
+  vdjWaveformImportInProgress = true;
+  try {
+    const tracks = db.getTracksForWaveformCacheImport();
+    console.log(`[VDJ] Importing waveforms from cache.db for ${tracks.length.toLocaleString()} hub tracks…`);
+    broadcast({ type: 'vdj_import', phase: 'waveform_cache', done: 0, total: tracks.length });
+    const result = vdjWaveformCache.importWaveformsForTracks(tracks, {
+      config: getAnalysisConfig(),
+      vdjDbPath: db.getConfig('vdj_db_path'),
+      onlyMissing,
+      signal,
+      getAnchorPoints,
+      upsertAnalysis: (trackId, data) => db.upsertTrackAnalysis(trackId, data),
+      onProgress: ({ done, total, imported }) => {
+        broadcastVdjImportProgress('waveform_cache', { done, total, imported }, updateBootStep);
+        broadcast({ type: 'vdj_import', phase: 'waveform_cache', done, total, imported });
+      },
+    });
+    if (result.ok && !result.cancelled) {
+      db.setConfig('vdj_waveform_import_last_at', String(Date.now()));
+      db.setConfig('vdj_waveform_import_last_count', String(result.imported || 0));
+      console.log(
+        `[VDJ] Waveform cache import: ${result.imported} imported, `
+        + `${result.skippedHasAnalysis} already had analysis, ${result.skippedNoCacheRow} not in cache`,
+      );
+    } else if (result.error) {
+      console.warn(`[VDJ] Waveform cache import: ${result.error}`);
+    }
+    broadcast({ type: 'vdj_import', phase: 'waveform_cache_done', ...result });
+    return result;
+  } finally {
+    vdjWaveformImportInProgress = false;
+  }
+}
 
 function getVdjImportMode() {
   const mode = db.getConfig('vdj_import_mode');
@@ -7661,6 +7738,12 @@ async function runVdjLibraryImport({ force = false, updateBootStep = false, sign
     const doneDetail = `${xmlCount.toLocaleString()} in XML → ${hubCount.toLocaleString()} in hub (${mergedCount.toLocaleString()} merged)`;
     if (updateBootStep) setBootStep('library', 'done', doneDetail);
     broadcast({ type: 'vdj_import', phase: 'done', ...summary });
+
+    if (db.getConfig('vdj_import_waveform_cache') !== '0') {
+      const wf = await runVdjWaveformCacheImport({ signal, updateBootStep, onlyMissing: true });
+      summary.waveformCache = wf;
+    }
+
     return summary;
   } catch (e) {
     if (signal?.aborted) {

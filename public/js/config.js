@@ -278,6 +278,15 @@ function connect() {
           msg.detail
             || (msg.total ? `Processing ${Number(msg.total).toLocaleString()} tracks…` : 'Parsing VirtualDJ library…'),
         );
+      } else if (msg.phase === 'waveform_cache' && msg.total != null) {
+        const imported = msg.imported != null ? ` · ${msg.imported} imported` : '';
+        updateVdjImportProgress(`Waveforms ${msg.done || 0}/${msg.total}${imported}…`);
+        updateVdjWaveformImportProgress(`Waveforms ${msg.done || 0}/${msg.total}${imported}…`);
+      } else if (msg.phase === 'waveform_cache_done') {
+        updateVdjWaveformImportProgress('');
+        const btnWf = document.getElementById('btnVdjImportWaveformCache');
+        if (btnWf) btnWf.disabled = false;
+        loadVdjImportStatus();
       } else if (msg.phase === 'done') {
         updateVdjImportProgress('');
         loadVdjImportStatus();
@@ -604,6 +613,10 @@ function populateVdjConfigFields(config) {
     const mode = config.vdj_import_mode || (config.vdj_import_on_startup === '0' ? 'off' : config.vdj_import_on_startup === '1' ? 'always' : 'smart');
     importMode.value = mode === 'off' || mode === 'always' ? mode : 'smart';
   }
+  const cachePath = document.getElementById('cfgVdjCacheDbPath');
+  if (cachePath) cachePath.value = config.vdj_cache_db_path || '';
+  const importWf = document.getElementById('cfgVdjImportWaveformCache');
+  if (importWf) importWf.checked = config.vdj_import_waveform_cache !== '0';
   document.getElementById('cfgNowPlayingEnabled').checked = config.now_playing_enabled === '1';
   document.getElementById('cfgNowPlayingBaseUrl').value = config.now_playing_base_url || '';
   document.getElementById('cfgNowPlayingEventId').value = config.now_playing_event_id || '';
@@ -650,18 +663,36 @@ function formatVdjImportStatusLine(data) {
   return parts.join(' · ');
 }
 
+function formatVdjWaveformImportStatusLine(data) {
+  const parts = [];
+  if (data.waveformCachePath) parts.push(`cache: ${data.waveformCachePath}`);
+  else parts.push('cache: not found — set path or fix VDJ database location');
+  const wfAt = parseInt(data.waveformImportLastAt || '0', 10);
+  const wfCount = data.waveformImportLastCount || 0;
+  parts.push(`Last waveform import: ${wfAt ? `${wfCount.toLocaleString()} tracks · ${new Date(wfAt).toLocaleString()}` : 'Never'}`);
+  if (data.waveformImportInProgress) parts.push('Running…');
+  return parts.join(' · ');
+}
+
+function updateVdjWaveformImportProgress(msg) {
+  const el = document.getElementById('cfgVdjWaveformImportProgress');
+  if (el) el.textContent = msg || '';
+}
+
 async function loadVdjImportStatus() {
   const statusEl = document.getElementById('cfgVdjImportStatus');
-  if (!statusEl) return;
+  const wfStatusEl = document.getElementById('cfgVdjWaveformImportStatus');
   try {
     const data = await fetch('/api/vdj/import-status').then((r) => r.json());
     if (data.error) {
-      statusEl.textContent = data.error;
+      if (statusEl) statusEl.textContent = data.error;
       return;
     }
-    statusEl.textContent = formatVdjImportStatusLine(data);
+    if (statusEl) statusEl.textContent = formatVdjImportStatusLine(data);
+    if (wfStatusEl) wfStatusEl.textContent = formatVdjWaveformImportStatusLine(data);
   } catch {
-    statusEl.textContent = 'Could not load import status';
+    if (statusEl) statusEl.textContent = 'Could not load import status';
+    if (wfStatusEl) wfStatusEl.textContent = 'Could not load cache status';
   }
 }
 
@@ -3316,6 +3347,17 @@ async function loadAppSettings() {
       if (logColorLbl) logColorLbl.textContent = colorOn ? 'On' : 'Off';
     }
     if (config.analysis_target_peaks)       document.getElementById('settingAnalysisPeaks').value       = config.analysis_target_peaks;
+    const wfSource = document.getElementById('settingAnalysisWaveformSource');
+    if (wfSource) {
+      const mode = config.analysis_waveform_source
+        || (config.analysis_use_vdj_waveform === '0' ? 'ffmpeg' : 'vdj');
+      wfSource.value = mode === 'ffmpeg' ? 'ffmpeg' : 'vdj';
+    }
+    const vdjCache = document.getElementById('settingVdjCacheDbPath');
+    const cfgVdjCache = document.getElementById('cfgVdjCacheDbPath');
+    const cacheVal = config.vdj_cache_db_path || '';
+    if (vdjCache) vdjCache.value = cacheVal;
+    if (cfgVdjCache) cfgVdjCache.value = cacheVal;
     if (config.analysis_sample_rate)        document.getElementById('settingAnalysisSampleRate').value   = config.analysis_sample_rate;
     if (config.analysis_section_sensitivity) document.getElementById('settingAnalysisSensitivity').value = config.analysis_section_sensitivity;
     if (config.analysis_normalize_pct)      document.getElementById('settingAnalysisNormalize').value    = config.analysis_normalize_pct;
@@ -3407,6 +3449,32 @@ if (settingLogColorEl) {
     try { await fetch(`/api/config/${keyMap[id]}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value: this.value }) }); } catch(e) { console.error('Failed to save analysis setting', e); }
   });
 });
+const settingAnalysisWaveformSource = document.getElementById('settingAnalysisWaveformSource');
+if (settingAnalysisWaveformSource) {
+  settingAnalysisWaveformSource.addEventListener('change', async function() {
+    const v = this.value === 'ffmpeg' ? 'ffmpeg' : 'vdj';
+    try {
+      await fetch('/api/config/analysis_waveform_source', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value: v }) });
+      await fetch('/api/config/analysis_use_vdj_waveform', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value: v === 'vdj' ? '1' : '0' }) });
+    } catch (e) { console.error('Failed to save waveform source', e); }
+  });
+}
+async function saveVdjCacheDbPath(value) {
+  const v = (value || '').trim();
+  await fetch('/api/config/vdj_cache_db_path', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value: v }) });
+  const other = document.getElementById('settingVdjCacheDbPath');
+  const cfg = document.getElementById('cfgVdjCacheDbPath');
+  if (other && other !== document.activeElement) other.value = v;
+  if (cfg && cfg !== document.activeElement) cfg.value = v;
+}
+const settingVdjCacheDbPath = document.getElementById('settingVdjCacheDbPath');
+if (settingVdjCacheDbPath) {
+  settingVdjCacheDbPath.addEventListener('change', function() { saveVdjCacheDbPath(this.value).catch((e) => console.error(e)); });
+}
+const cfgVdjCacheDbPathEl = document.getElementById('cfgVdjCacheDbPath');
+if (cfgVdjCacheDbPathEl) {
+  cfgVdjCacheDbPathEl.addEventListener('change', function() { saveVdjCacheDbPath(this.value).catch((e) => console.error(e)); });
+}
 
 document.getElementById('settingAuthEnabled').addEventListener('change', async function() {
   const enabled = this.checked;
@@ -3655,6 +3723,8 @@ function buildDjProviderSettingsPayload() {
       vdj_auto_meta: document.getElementById('cfgVdjAutoMeta')?.checked,
       vdj_deck_count: document.getElementById('cfgVdjDecks')?.value,
       vdj_import_mode: importModeEl ? importModeEl.value : 'smart',
+      vdj_cache_db_path: document.getElementById('cfgVdjCacheDbPath')?.value.trim() || '',
+      vdj_import_waveform_cache: document.getElementById('cfgVdjImportWaveformCache')?.checked !== false,
       now_playing_enabled: document.getElementById('cfgNowPlayingEnabled')?.checked,
       now_playing_base_url: document.getElementById('cfgNowPlayingBaseUrl')?.value.replace(/\/+$/, ''),
       now_playing_event_id: document.getElementById('cfgNowPlayingEventId')?.value.trim(),
@@ -3750,6 +3820,31 @@ if (btnVdjImportLibrary) {
     } catch (e) {
       updateVdjImportProgress(e.message);
       btnVdjImportLibrary.disabled = false;
+    }
+  });
+}
+
+const btnVdjImportWaveformCache = document.getElementById('btnVdjImportWaveformCache');
+if (btnVdjImportWaveformCache) {
+  btnVdjImportWaveformCache.addEventListener('click', async () => {
+    btnVdjImportWaveformCache.disabled = true;
+    updateVdjWaveformImportProgress('Starting…');
+    try {
+      const res = await fetch('/api/vdj/import-waveform-cache', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        updateVdjWaveformImportProgress(data.error || 'Import failed to start');
+        btnVdjImportWaveformCache.disabled = false;
+        return;
+      }
+      updateVdjWaveformImportProgress('Import started…');
+    } catch (e) {
+      updateVdjWaveformImportProgress(e.message);
+      btnVdjImportWaveformCache.disabled = false;
     }
   });
 }

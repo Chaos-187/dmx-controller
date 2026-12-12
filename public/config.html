@@ -586,6 +586,30 @@
             </div>
           </div>
           <div class="config-card">
+            <h4>VirtualDJ — Waveform cache</h4>
+            <p class="config-desc" style="margin-bottom:8px">Import pre-rendered waveforms from <code>Cache\cache.db</code> (same detail as the VDJ browser). Beats and sections use track BPM from the library; no ffmpeg required for the waveform itself.</p>
+            <div class="config-row">
+              <label>cache.db path</label>
+              <input type="text" id="cfgVdjCacheDbPath" style="width:100%;max-width:500px" placeholder="Auto-detect beside database.xml (…\VirtualDJ\Cache\cache.db)">
+            </div>
+            <div class="config-row">
+              <label>With library import</label>
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                <input type="checkbox" id="cfgVdjImportWaveformCache" style="width:16px;height:16px;accent-color:var(--accent)" checked>
+                <span style="font-size:12px">Import waveforms from cache after each VDJ library import</span>
+              </label>
+            </div>
+            <div class="config-row">
+              <label>Cache import status</label>
+              <span id="cfgVdjWaveformImportStatus" style="font-size:13px;color:var(--text-dim)">—</span>
+            </div>
+            <div class="config-row" style="align-items:center">
+              <label></label>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnVdjImportWaveformCache">Import waveforms from cache now</button>
+              <span class="config-hint" id="cfgVdjWaveformImportProgress" style="margin-left:8px"></span>
+            </div>
+          </div>
+          <div class="config-card">
             <h4>Now Playing — Requests System</h4>
             <p class="config-desc" style="margin-bottom:8px">Publish the currently playing track to an external requests system (e.g.&nbsp;MobileDJay).</p>
             <div class="config-row">
@@ -1284,6 +1308,15 @@
             <thead><tr><th>Setting</th><th style="width:200px">Value</th></tr></thead>
             <tbody>
               <tr>
+                <td><strong>Waveform analysis source</strong><div style="font-size:11px;color:var(--text-dim);margin-top:2px"><strong>VirtualDJ cache</strong> uses <code>cache.db</code> when analyzing or importing (fallback to ffmpeg if a track is missing from cache). <strong>ffmpeg</strong> always decodes audio — slower but self-contained.</div></td>
+                <td>
+                  <select id="settingAnalysisWaveformSource" style="width:100%;font-size:12px;padding:6px 8px;border-radius:6px;border:1px solid var(--panel-border);background:var(--panel-bg);color:var(--text)">
+                    <option value="vdj">VirtualDJ cache (recommended)</option>
+                    <option value="ffmpeg">ffmpeg decode only</option>
+                  </select>
+                </td>
+              </tr>
+              <tr>
                 <td><strong>Enable DMX Output on Startup</strong><div style="font-size:11px;color:var(--text-dim);margin-top:2px">Automatically enable DMX output when the server starts.</div></td>
                 <td><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="settingDmxOnStartup" style="accent-color:var(--accent);width:18px;height:18px"><span id="settingDmxOnStartupLabel" style="font-size:12px">Off</span></label></td>
               </tr>
@@ -1331,6 +1364,10 @@
               <tr>
                 <td><strong>Amplitude Normalisation</strong><div style="font-size:11px;color:var(--text-dim);margin-top:2px">Percentile for waveform normalisation. Default: 99</div></td>
                 <td><select id="settingAnalysisNormalize" style="width:100%"><option value="95">95th percentile</option><option value="98">98th percentile</option><option value="99" selected>99th percentile (Default)</option><option value="100">100% (Global max)</option></select></td>
+              </tr>
+              <tr>
+                <td><strong>Waveform cache path</strong><div style="font-size:11px;color:var(--text-dim);margin-top:2px">Optional override — normally set under DJ Software → VirtualDJ → Waveform cache. Used when analysis source is VirtualDJ cache.</div></td>
+                <td><input type="text" id="settingVdjCacheDbPath" placeholder="Auto-detect" style="width:100%;font-size:12px" title="Optional path to cache.db"></td>
               </tr>
             </tbody>
           </table>

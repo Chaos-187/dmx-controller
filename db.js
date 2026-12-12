@@ -5847,6 +5847,16 @@ function bulkUpdateTouchActions(actions) {
   return getTouchActions();
 }
 
+function getTracksForWaveformCacheImport() {
+  return db.prepare(`
+    SELECT t.id, t.filepath, t.file_size, t.bpm, t.beatgrid_pos, t.song_length, t.poi_json,
+           COALESCE(ta.peak_count, 0) AS peak_count
+    FROM tracks t
+    LEFT JOIN track_analysis ta ON ta.track_id = t.id
+    WHERE t.filepath IS NOT NULL AND t.filepath != ''
+  `).all();
+}
+
 function getTracksWithAnalysis() {
   return db.prepare(`
     SELECT t.id, t.title, t.author, t.filename, t.bpm, t.song_length,
@@ -6138,7 +6148,7 @@ module.exports = {
   isSequenceFixtureStale, getStaleSequenceSummaries,
   getSequenceCues, getSequenceCuesLightweight, getCue, createCue, updateCue, deleteCue, bulkUpdateCues,
   getUsbDevices, getEnabledUsbDevices, getUsbDevice, createUsbDevice, updateUsbDevice, deleteUsbDevice, toggleUsbDevice,
-  getTrackAnalysis, upsertTrackAnalysis, updateStemEnergy, deleteTrackAnalysis, deleteAllAnalysis,
+  getTrackAnalysis, upsertTrackAnalysis, getTracksForWaveformCacheImport, updateStemEnergy, deleteTrackAnalysis, deleteAllAnalysis,
   deleteAllSequences, getDbStats, getTracksWithAnalysis,
   getScenes, getScene, getDefaultScene, createScene, updateScene, deleteScene, setDefaultScene,
   getSceneEntries, getSceneEntry, createSceneEntry, updateSceneEntry, deleteSceneEntry, bulkUpdateSceneEntries,

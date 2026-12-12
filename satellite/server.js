@@ -67,6 +67,8 @@ function loadConfig() {
     web_port: parseInt(process.env.DMX_SATELLITE_WEB_PORT || file.web_port || '8788', 10),
     os2l_port: parseInt(process.env.DMX_SATELLITE_OS2L_PORT || file.os2l_port || '8787', 10),
     auto_analyze: file.auto_analyze !== false,
+    use_vdj_waveform: file.use_vdj_waveform !== false,
+    vdj_cache_db_path: process.env.DMX_VDJ_CACHE_DB || file.vdj_cache_db_path || '',
     vdj_db_path: process.env.DMX_VDJ_DB_PATH || file.vdj_db_path || '',
     vdj_deck_count: parseInt(process.env.DMX_VDJ_DECK_COUNT || file.vdj_deck_count || '4', 10) === 2 ? 2 : 4,
     vdj_deck_map: Array.isArray(file.vdj_deck_map) ? file.vdj_deck_map : null,
@@ -133,6 +135,8 @@ function saveConfigFile() {
     web_port: config.web_port,
     os2l_port: config.os2l_port,
     auto_analyze: config.auto_analyze,
+    use_vdj_waveform: config.use_vdj_waveform,
+    vdj_cache_db_path: config.vdj_cache_db_path,
     vdj_db_path: config.vdj_db_path,
     vdj_deck_count: config.vdj_deck_count,
     vdj_deck_map: config.vdj_deck_map,
@@ -581,6 +585,20 @@ function getAnalysisConfig() {
     DECODE_SAMPLE_RATE: parseInt(db.getConfig('analysis_sample_rate') || '22050', 10),
     SECTION_SENSITIVITY: parseFloat(db.getConfig('analysis_section_sensitivity') || '1.2'),
     NORMALIZE_PERCENTILE: parseInt(db.getConfig('analysis_normalize_pct') || '99', 10),
+    ANALYSIS_WAVEFORM_SOURCE: (() => {
+      const m = db.getConfig('analysis_waveform_source');
+      if (m === 'ffmpeg' || m === 'vdj') return m;
+      if (config.use_vdj_waveform === false) return 'ffmpeg';
+      return db.getConfig('analysis_use_vdj_waveform') === '0' ? 'ffmpeg' : 'vdj';
+    })(),
+    USE_VDJ_WAVEFORM: (() => {
+      const src = db.getConfig('analysis_waveform_source');
+      if (src === 'ffmpeg') return false;
+      if (src === 'vdj') return true;
+      return config.use_vdj_waveform !== false && db.getConfig('analysis_use_vdj_waveform') !== '0';
+    })(),
+    VDJ_CACHE_DB_PATH: config.vdj_cache_db_path || db.getConfig('vdj_cache_db_path') || '',
+    VDJ_DB_PATH: config.vdj_db_path || db.getConfig('vdj_db_path') || '',
   };
 }
 
@@ -613,10 +631,15 @@ function ensureLocalTrack(filepath, deckNum) {
   const deck = state.decks[deckNum] || {};
   const parts = filepath.replace(/\\\\/g, '\\').split('\\');
   const filename = parts[parts.length - 1] || filepath;
+  let fileSize = 0;
+  try {
+    if (fs.existsSync(filepath)) fileSize = fs.statSync(filepath).size;
+  } catch { /* ignore */ }
+
   const stub = {
     filepath,
     filename,
-    file_size: 0,
+    file_size: fileSize,
     flag: 0,
     author: '',
     title: filename.replace(/\.[^.]+$/, ''),
@@ -675,6 +698,7 @@ async function analyzeAndPush(localTrack, filePath, deckNum) {
       bpm: localTrack.bpm || deck.bpm || 0,
       beatgridPos,
       anchorPoints: getAnchorPoints(localTrack),
+      fileSize: localTrack.file_size || 0,
       config: getAnalysisConfig(),
     });
 
