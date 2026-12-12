@@ -5,6 +5,9 @@
 const http = require('http');
 const https = require('https');
 
+const httpAgent = new http.Agent({ keepAlive: true, maxSockets: 12, scheduling: 'lifo' });
+const httpsAgent = new https.Agent({ keepAlive: true, maxSockets: 12, scheduling: 'lifo' });
+
 class HubClient {
   constructor({ baseUrl, token, name = 'Thaluxis Satellite', deviceId = '' }) {
     this.baseUrl = (baseUrl || '').replace(/\/+$/, '');
@@ -25,7 +28,7 @@ class HubClient {
     }
   }
 
-  request(method, path, body, { auth = true } = {}) {
+  request(method, path, body, { auth = true, timeout = 15000 } = {}) {
     const url = this._url(path);
     if (!url) {
       return Promise.resolve({ ok: false, status: 0, data: { error: 'Hub URL not configured' } });
@@ -52,7 +55,8 @@ class HubClient {
         path: url.pathname + url.search,
         method,
         headers,
-        timeout: 15000,
+        timeout,
+        agent: url.protocol === 'https:' ? httpsAgent : httpAgent,
       }, (res) => {
         let raw = '';
         res.on('data', (chunk) => { raw += chunk; });
@@ -127,7 +131,7 @@ class HubClient {
   }
 
   forwardOs2l(data) {
-    return this.request('POST', '/api/hub/os2l', data);
+    return this.request('POST', '/api/hub/os2l', data, { auth: true, timeout: 5000 });
   }
 }
 

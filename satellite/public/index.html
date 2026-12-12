@@ -132,6 +132,59 @@
     .stat { background: #0f1117; border-radius: 10px; padding: 14px; }
     .stat span { font-size: 0.85rem; color: #9aa0a6; }
     .stat b { display: block; font-size: 1.35rem; margin-top: 4px; }
+    .deck-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 12px;
+    }
+    .deck-card {
+      background: #0f1117;
+      border: 1px solid #2a2d3a;
+      border-radius: 12px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .deck-card.is-playing { border-color: #5b8def; box-shadow: 0 0 0 1px #3d5a8033; }
+    .deck-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .deck-num {
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: #9aa0a6;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .deck-title {
+      font-size: 0.95rem;
+      font-weight: 600;
+      color: #e8eaed;
+      line-height: 1.35;
+      margin-top: 2px;
+      word-break: break-word;
+    }
+    .deck-meta {
+      font-size: 0.8rem;
+      color: #9aa0a6;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 14px;
+    }
+    .deck-meta b { color: #c4c7c5; font-weight: 500; }
+    .hub-line {
+      font-size: 0.8rem;
+      color: #9aa0a6;
+      line-height: 1.45;
+      border-top: 1px solid #2a2d3a;
+      padding-top: 8px;
+      margin-top: 2px;
+    }
+    .hub-line .err { color: #f28b82; font-size: 0.78rem; margin-top: 4px; }
     pre {
       background: #0f1117;
       padding: 14px;
@@ -296,7 +349,8 @@
 
     <div class="card">
       <h2>Decks</h2>
-      <pre id="decks">Loading…</pre>
+      <p class="hint">Live from VirtualDJ via OS2L. Hub line shows sync, analysis, and sequence readiness.</p>
+      <div class="deck-grid" id="deckGrid"><div class="muted" style="padding:12px;border-radius:10px">Loading…</div></div>
     </div>
   </div>
 
@@ -564,6 +618,109 @@
       `).join('');
     }
 
+    const HUB_STATUS_LABEL = {
+      idle: 'Idle',
+      loading: 'Loading track…',
+      syncing: 'Syncing to hub…',
+      queued_analyze: 'Queued for analysis…',
+      analyzing: 'Analyzing audio…',
+      synced: 'On hub (no sequence)',
+      ready: 'Ready — sequence on hub',
+      error: 'Hub error',
+    };
+
+    function hubStatusPillClass(status) {
+      if (status === 'ready') return 'ok';
+      if (status === 'error') return 'bad';
+      if (status === 'analyzing' || status === 'syncing' || status === 'loading' || status === 'queued_analyze') return 'warn';
+      return 'muted';
+    }
+
+    function formatDeckTime(sec) {
+      if (!sec || sec < 0) return '0:00';
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return `${m}:${String(s).padStart(2, '0')}`;
+    }
+
+    function enrichDeckEntry(num, deck) {
+      if (!deck) return null;
+      const playing = deck.playing === true || deck.play === 1 || deck.play === true;
+      const title = deck.display_title || deck.title
+        || (deck.filename ? deck.filename.replace(/\.[^.]+$/, '') : '')
+        || '(empty)';
+      const timeSec = deck.time_sec != null
+        ? deck.time_sec
+        : (typeof deck.time === 'number' ? Math.round(deck.time / 1000) : 0);
+      return { ...deck, playing, display_title: title, time_sec: timeSec };
+    }
+
+    function renderDecks(decksObj) {
+      const grid = document.getElementById('deckGrid');
+      const entries = Object.keys(decksObj || {}).map((k) => {
+        const num = parseInt(k, 10);
+        return [num, enrichDeckEntry(num, decksObj[k])];
+      }).filter(([, d]) => d).sort((a, b) => a[0] - b[0]);
+      if (!entries.length) {
+        grid.innerHTML = '<div class="muted" style="padding:12px;border-radius:10px">No deck data yet.</div>';
+        return;
+      }
+      grid.innerHTML = entries.map(([num, d]) => {
+        const hubLabel = HUB_STATUS_LABEL[d.hub_status] || (d.hub_status || '—');
+        const transport = d.playing ? 'Playing' : (d.filepath ? 'Paused / Cued' : 'Empty');
+        const seq = d.hub_sequence
+          ? (d.hub_sequence_name ? `Yes — ${d.hub_sequence_name}` : 'Yes')
+          : 'No';
+        return `
+          <article class="deck-card${d.playing ? ' is-playing' : ''}" data-deck="${num}">
+            <div class="deck-head">
+              <div>
+                <div class="deck-num">Deck ${num}${d.vdj_deck ? ` · VDJ ${d.vdj_deck}` : ''}</div>
+                <div class="deck-title">${escapeHtml(d.display_title)}</div>
+              </div>
+              <span class="pill ${d.playing ? 'ok' : 'muted'}">${transport}</span>
+            </div>
+            <div class="deck-meta">
+              <span>Time <b>${formatDeckTime(d.time_sec)}</b></span>
+              ${d.bpm ? `<span>BPM <b>${Math.round(d.bpm)}</b></span>` : ''}
+            </div>
+            <div class="hub-line">
+              <span class="pill ${hubStatusPillClass(d.hub_status)}">${escapeHtml(hubLabel)}</span>
+              <div style="margin-top:6px">Sequence: <b>${escapeHtml(seq)}</b></div>
+              ${d.hub_error ? `<div class="err">${escapeHtml(d.hub_error)}</div>` : ''}
+            </div>
+          </article>
+        `;
+      }).join('');
+    }
+
+    let decksCache = {};
+
+    function connectStatusWs() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      let ws;
+      try {
+        ws = new WebSocket(`${proto}//${location.host}`);
+      } catch {
+        return;
+      }
+      ws.onmessage = (ev) => {
+        let msg;
+        try { msg = JSON.parse(ev.data); } catch { return; }
+        if (msg.type === 'status' && msg.decks) {
+          decksCache = msg.decks;
+          renderDecks(decksCache);
+        } else if (msg.type === 'deck_update' && msg.deck != null && msg.state) {
+          const num = msg.deck;
+          const prev = decksCache[num] || {};
+          const vdj = msg.vdj_deck != null ? msg.vdj_deck : prev.vdj_deck;
+          decksCache[num] = enrichDeckEntry(num, { ...prev, ...msg.state, vdj_deck: vdj });
+          renderDecks(decksCache);
+        }
+      };
+      ws.onclose = () => { setTimeout(connectStatusWs, 2500); };
+    }
+
     function renderActiveHubSummary(active, hubConnected) {
       const el = document.getElementById('activeHubSummary');
       if (!active) {
@@ -596,7 +753,8 @@
       document.getElementById('vdjStatus').textContent = s.vdj_connected ? 'connected' : 'disconnected';
       document.getElementById('vdjStatus').className = 'pill ' + (s.vdj_connected ? 'ok' : 'bad');
       document.getElementById('deckCountStatus').textContent = `${s.vdj_deck_count || 4} (VDJ ${(s.vdj_deck_map || [1,2,3,4]).join('/')})`;
-      document.getElementById('decks').textContent = JSON.stringify(s.decks, null, 2);
+      decksCache = s.decks || {};
+      renderDecks(decksCache);
       document.getElementById('stats').innerHTML = Object.entries(s.stats || {}).map(([k,v]) =>
         `<div class="stat"><span>${k.replace(/_/g,' ')}</span><b>${v}</b></div>`).join('');
       renderActiveHubSummary(active, s.hub_connected);
@@ -808,7 +966,8 @@
 
     loadConfig();
     load();
-    setInterval(load, 3000);
+    connectStatusWs();
+    setInterval(load, 5000);
     if (activeTab === 'log') startLogPolling();
   </script>
 </body>

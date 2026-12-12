@@ -921,19 +921,26 @@ function handleOs2lSubscribed(data, opts = {}) {
         }
         const pastEnd = sequenceTimePastEnd(ds, value);
         const playheadAdvancing = noteVdjPlayheadAdvance(deck, value, prevTimeMs);
+        const playheadTick = vdjPlayheadLooksPlaying(deck, value, prevTimeMs);
         const missedPlayOn =
           shouldUseVdjTime(deck) &&
           os2lTimeIsActive(deck) &&
-          playheadAdvancing &&
+          (playheadAdvancing || (!isHubOs2lLocal() && playheadTick)) &&
           !isDeckPlaying(deck);
         if (!ds.playing && !ds._endActionApplied && !pastEnd) {
-          if (isDeckPlaying(deck)) {
-            startSequencePlayback(deck);
-          } else if (missedPlayOn) {
-            state.decks[deck].play = 1;
-            console.log(`[SEQ] Deck ${deck} — resynced play=1 (playhead advancing, missed play=on)`);
+          const shouldRun = isDeckPlaying(deck) || missedPlayOn
+            || (playheadTick && os2lTimeIsActive(deck));
+          if (shouldRun) {
+            if (!isDeckPlaying(deck)) {
+              state.decks[deck].play = 1;
+              if (missedPlayOn) {
+                console.log(`[SEQ] Deck ${deck} — resynced play=1 (playhead advancing, missed play=on)`);
+              }
+            }
             startSequencePlayback(deck);
           }
+        } else if (ds.playing && !playbackTimers[deck]) {
+          startPlaybackTimer(deck);
         }
       }
       // Sequence DMX runs on the playback timer (~100 Hz) using ds.currentTimeMs — not per OS2L time message.
@@ -5296,6 +5303,7 @@ function maybePauseSequenceFromStaleOs2lTime(deck) {
 // Cached mixer integration settings (refreshed on config save / startup)
 let _cachedMixerConfig = {
   crossfaderGating: false, crossfaderMode: 'gate', deckFaderDimmer: false, endAction: 'none',
+  pauseAction: 'hold',
   dualDeckExclusive: true,
   seqNoStrobes: false, seqNoMirrorSpin: false,
 };
@@ -5305,6 +5313,7 @@ function refreshMixerConfig() {
   _cachedMixerConfig.dualDeckExclusive = db.getConfig('seq_dual_deck_exclusive') !== '0';
   _cachedMixerConfig.deckFaderDimmer = db.getConfig('seq_deck_fader_dimmer') === '1';
   _cachedMixerConfig.endAction = db.getConfig('seq_end_action') || 'none'; // none | blackout | scene
+  _cachedMixerConfig.pauseAction = db.getConfig('seq_pause_action') || 'hold'; // hold | blackout | home | scene
   _cachedMixerConfig.seqNoStrobes = db.getConfig('seq_no_strobes') === '1';
   _cachedMixerConfig.seqNoMirrorSpin = db.getConfig('seq_no_mirror_spin') === '1';
 }
@@ -5334,14 +5343,27 @@ function isDeckPlaying(deck) {
   return ps === 1 || ps === true;
 }
 
-/** Decks with an active sequence and DJ transport playing. */
+/**
+ * True when the deck should drive sequence DMX (play flag, advancing OS2L time, or load suppress window).
+ * Do not require play=1 alone — satellite / VDJ often glitches play around track changes while time still runs.
+ */
+function deckTransportLooksLive(deck) {
+  if (isDeckPlaying(deck)) return true;
+  if (deckSequencePauseSuppressed(deck)) return true;
+  if (!shouldUseVdjTime(deck)) return false;
+  if (!os2lTimeIsActive(deck)) return false;
+  const streak = vdjTimeAdvanceStreak[deck]?.count || 0;
+  return streak >= 1;
+}
+
+/** Decks with an active sequence that should write DMX. */
 function getPlayingSequenceDecks() {
   const decks = [];
   for (const deckStr of Object.keys(activeSequences)) {
     const deck = +deckStr;
     const ds = activeSequences[deck];
     if (!ds?.playing || !ds.sequence) continue;
-    if (!isDeckPlaying(deck)) continue;
+    if (!deckTransportLooksLive(deck)) continue;
     decks.push(deck);
   }
   return decks;
@@ -5590,8 +5612,27 @@ function refreshSequenceOutputAfterMixChange() {
   broadcastSequenceOutputOwnerIfChanged();
 }
 
-/** Pause sequence output. Default: hold last DMX (movers stay put) — not blackout to home. */
-function stopSequenceOutputOnDeck(deck, { blackoutIfAlone = false } = {}) {
+/** Apply configured behavior when DJ transport pauses (hold / blackout / home / scene). */
+function applySequencePauseAction(deck) {
+  const action = _cachedMixerConfig.pauseAction || 'hold';
+  if (action === 'hold') return;
+  if (action === 'blackout') {
+    blackoutDeckFixtures(deck, { moversToHome: false });
+    return;
+  }
+  if (action === 'home') {
+    blackoutDeckFixtures(deck, { moversToHome: true });
+    return;
+  }
+  if (action === 'scene') {
+    const defaultScene = db.getDefaultScene();
+    if (defaultScene) activateScene(defaultScene.id);
+    else blackoutDeckFixtures(deck);
+  }
+}
+
+/** Pause sequence output. Default: hold last DMX unless seq_pause_action says otherwise. */
+function stopSequenceOutputOnDeck(deck, { forceBlackout = false } = {}) {
   const ds = activeSequences[deck];
   if (!ds || !ds.playing) return;
   const others = getPlayingSequenceDecks().filter((d) => d !== deck);
@@ -5604,8 +5645,13 @@ function stopSequenceOutputOnDeck(deck, { blackoutIfAlone = false } = {}) {
     sequenceOutputOwnerLatch = survivor;
     _seqMixHold.deck = survivor;
     refreshSequenceOutputAfterMixChange();
-  } else if (blackoutIfAlone) {
+  } else if (forceBlackout) {
     blackoutDeckFixtures(deck);
+    _seqMixHold.deck = null;
+    sequenceOutputOwnerLatch = null;
+    refreshManualColorAfterSequencePause();
+  } else {
+    applySequencePauseAction(deck);
     _seqMixHold.deck = null;
     sequenceOutputOwnerLatch = null;
     refreshManualColorAfterSequencePause();
@@ -5771,10 +5817,23 @@ function loadGeneratedSequenceOntoDeck(deck, generatedSeq, trackId) {
   if (preserveLiveOutput) refreshSequenceOutputAfterMixChange();
 }
 
+function clearMovementOverridesForSequence(deckSeq) {
+  if (!touchOverrides.movementOverrideFixtures.size) return;
+  const ids = new Set((deckSeq?.sequence?.cues || []).map((c) => normalizeFixtureId(c.fixture_id)).filter(Boolean));
+  if (!ids.size) return;
+  for (const fid of touchOverrides.movementOverrideFixtures) {
+    if (ids.has(normalizeFixtureId(fid))) {
+      touchOverrides.movementOverrideFixtures.delete(fid);
+    }
+  }
+}
+
 /** Begin sequence playback after load/generation — seeds playhead and emits DMX immediately. */
 function startSequencePlayback(deck) {
   const ds = activeSequences[deck];
   if (!ds) return;
+
+  clearMovementOverridesForSequence(ds);
 
   const deckTime = state.decks[deck]?.time;
   const timeMs = typeof deckTime === 'number' && deckTime >= 0 ? deckTime : (ds.currentTimeMs || 0);
@@ -5793,7 +5852,7 @@ function startSequencePlayback(deck) {
 
 /** One sequence tick while VDJ playhead is driven by OS2L (called from playback timer, not each OS2L message). */
 function runVdjLinkedSequenceTick(deck, ds, timeMs, lastBroadcastRef) {
-  if (!isDeckPlaying(deck)) {
+  if (!deckTransportLooksLive(deck)) {
     if (ds.playing) stopSequenceOutputOnDeck(deck);
     return;
   }
@@ -5875,7 +5934,7 @@ function startPlaybackTimer(deck) {
       }
     }
 
-    if (!isDeckPlaying(deck)) {
+    if (!deckTransportLooksLive(deck)) {
       if (ds.playing) stopSequenceOutputOnDeck(deck);
       return;
     }
@@ -5984,7 +6043,7 @@ function applySequenceEndAction(deck) {
 /**
  * Set all channels used by the deck's active sequence fixtures to 0.
  */
-function blackoutDeckFixtures(deck) {
+function blackoutDeckFixtures(deck, { moversToHome = true } = {}) {
   if (!dmxOutputEnabled) return;
   const deckSeq = activeSequences[deck];
   if (!deckSeq || !deckSeq.sequence) return;
@@ -6000,10 +6059,9 @@ function blackoutDeckFixtures(deck) {
     const u = fixMap.universe;
     if (!channelUpdates[u]) channelUpdates[u] = {};
     for (const ch of fixMap.channels) {
-      // Send pan/tilt to home position, everything else to 0
       let resetVal = 0;
-      if (ch.type === 'pan') resetVal = fixMap.home_pan ?? 128;
-      else if (ch.type === 'tilt') resetVal = fixMap.home_tilt ?? 128;
+      if (moversToHome && ch.type === 'pan') resetVal = fixMap.home_pan ?? 128;
+      else if (moversToHome && ch.type === 'tilt') resetVal = fixMap.home_tilt ?? 128;
       channelUpdates[u][ch.dmx_address] = resetVal;
     }
   }

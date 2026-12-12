@@ -937,6 +937,8 @@ async function loadSequencerConfig() {
   if (dualEx) dualEx.checked = config.seq_dual_deck_exclusive !== '0';
   document.getElementById('cfgSeqDeckFaderDimmer').checked = config.seq_deck_fader_dimmer === '1';
   document.getElementById('cfgSeqEndAction').value = config.seq_end_action || 'none';
+  const cfgSeqPauseAction = document.getElementById('cfgSeqPauseAction');
+  if (cfgSeqPauseAction) cfgSeqPauseAction.value = config.seq_pause_action || 'hold';
   const seqs = await fetch('/api/sequences').then(r => r.json());
   const linked = seqs.filter(s => s.track_id);
   const tbody = document.getElementById('linkedSeqBody');
@@ -997,6 +999,7 @@ document.getElementById('btnSaveSeqConfig').addEventListener('click', () => {
     ['seq_dual_deck_exclusive', document.getElementById('cfgSeqDualDeckExclusive')?.checked !== false ? '1' : '0'],
     ['seq_deck_fader_dimmer', document.getElementById('cfgSeqDeckFaderDimmer').checked ? '1' : '0'],
     ['seq_end_action', document.getElementById('cfgSeqEndAction').value],
+    ['seq_pause_action', document.getElementById('cfgSeqPauseAction')?.value || 'hold'],
   ], 'btnSaveSeqConfig');
 });
 

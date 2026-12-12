@@ -885,6 +885,11 @@
               <label>When Sequence Ends</label>
               <select id="cfgSeqEndAction" style="width:auto"><option value="none">Do nothing</option><option value="blackout">Blackout all fixtures</option><option value="scene">Activate default scene</option></select>
             </div>
+            <div class="config-row">
+              <label>When DJ Pauses</label>
+              <select id="cfgSeqPauseAction" style="width:auto"><option value="hold">Hold last DMX (movers stay put)</option><option value="blackout">Blackout (dim all)</option><option value="home">Pan/tilt home (dim all)</option><option value="scene">Activate default scene</option></select>
+            </div>
+            <p class="config-desc" style="margin:-4px 0 8px 0;font-size:11px">Applies when VirtualDJ (or OS2L) pauses mid-track, not when the song reaches the end.</p>
           </div>
           <div class="config-card" style="margin-top:16px">
             <h4>Mixer Integration</h4>

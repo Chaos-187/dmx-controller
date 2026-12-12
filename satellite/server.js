@@ -433,6 +433,11 @@ function createEmptyDeck() {
   return {
     filepath: '', filename: '', genre: '', bpm: 0, beatpos: 0,
     firstbeat: 0, time: 0, play: 0, loop: 0, track_id: null,
+    hub_status: 'idle',
+    hub_error: null,
+    hub_track_id: null,
+    hub_sequence: false,
+    hub_sequence_name: '',
   };
 }
 
@@ -497,6 +502,67 @@ initDeckState(getDeckCount());
 const analysisInProgress = new Set();
 const hubTrackIds = new Map(); // local filepath → hub track_id
 const wsClients = new Set();
+const timeForwardByDeck = {};
+let timeForwardTimer = null;
+const TIME_FORWARD_COALESCE_MS = 20;
+
+function setDeckHubStatus(deckNum, patch) {
+  const deck = state.decks[deckNum];
+  if (!deck) return;
+  if (patch.status != null) deck.hub_status = patch.status;
+  if (patch.error !== undefined) deck.hub_error = patch.error;
+  if (patch.hub_track_id !== undefined) deck.hub_track_id = patch.hub_track_id;
+  if (patch.hub_sequence !== undefined) deck.hub_sequence = patch.hub_sequence;
+  if (patch.hub_sequence_name !== undefined) deck.hub_sequence_name = patch.hub_sequence_name;
+}
+
+function buildDecksStatusPayload() {
+  const out = {};
+  const n = getDeckCount();
+  for (let d = 1; d <= n; d++) {
+    const deck = state.decks[d] || createEmptyDeck();
+    const playing = deck.play === 1 || deck.play === true;
+    const title = deck.title || deck.filename?.replace(/\.[^.]+$/, '') || '';
+    out[d] = {
+      ...deck,
+      vdj_deck: logicalToVdjDeck(d),
+      display_title: title || '(empty)',
+      playing,
+      time_sec: typeof deck.time === 'number' ? Math.round(deck.time / 1000) : 0,
+    };
+  }
+  return out;
+}
+
+function hubForwardOs2l(data) {
+  const active = getActiveHubEntry();
+  if (!active?.token && active?.pair_status !== 'approved') return;
+  hub.forwardOs2l(data).then((res) => {
+    if (res.ok) {
+      state.stats.os2l_forwarded++;
+      if (!state.hub_connected) {
+        state.hub_connected = true;
+        state.hub_last_error = null;
+      }
+    } else {
+      state.hub_last_error = res.data?.error;
+      if (isNetworkError(state.hub_last_error)) state.hub_connected = false;
+    }
+  });
+}
+
+function flushOs2lTimeForwards() {
+  timeForwardTimer = null;
+  for (const data of Object.values(timeForwardByDeck)) hubForwardOs2l(data);
+  for (const k of Object.keys(timeForwardByDeck)) delete timeForwardByDeck[k];
+}
+
+function scheduleOs2lTimeForward(deckNum, data) {
+  timeForwardByDeck[deckNum] = data;
+  if (!timeForwardTimer) {
+    timeForwardTimer = setTimeout(flushOs2lTimeForwards, TIME_FORWARD_COALESCE_MS);
+  }
+}
 
 function broadcast(msg) {
   const raw = JSON.stringify(msg);
@@ -590,7 +656,9 @@ async function analyzeAndPush(localTrack, filePath, deckNum) {
   }
 
   analysisInProgress.add(localTrack.id);
-  broadcast({ type: 'analysis_started', track_id: localTrack.id, filepath: resolvedPath });
+  setDeckHubStatus(deckNum, { status: 'analyzing', error: null });
+  broadcast({ type: 'analysis_started', track_id: localTrack.id, filepath: resolvedPath, deck: deckNum });
+  broadcast({ type: 'deck_update', deck: deckNum, state: state.decks[deckNum] });
 
   try {
     const ffmpegOk = await audioAnalyzer.checkFfmpeg();
@@ -617,6 +685,16 @@ async function analyzeAndPush(localTrack, filePath, deckNum) {
       const push = await hub.pushAnalysis(hubTrackId, result);
       if (push.ok) {
         state.stats.analyses_pushed++;
+        setDeckHubStatus(deckNum, {
+          status: 'ready',
+          hub_track_id: hubTrackId,
+          hub_sequence: !!push.data?.has_sequence,
+          hub_sequence_name: push.data?.sequence_id ? '' : '',
+          error: null,
+        });
+        if (push.data?.has_sequence) {
+          setDeckHubStatus(deckNum, { hub_sequence: true });
+        }
         const seqNote = push.data?.sequence_generated
           ? `, sequence generated (${push.data.cue_count || '?'} cues)`
           : (push.data?.sequence_skipped === 'exists'
@@ -625,6 +703,7 @@ async function analyzeAndPush(localTrack, filePath, deckNum) {
         console.log(`[Satellite] Pushed analysis to hub for track ${hubTrackId}${seqNote}`);
       } else {
         state.stats.analyze_errors++;
+        setDeckHubStatus(deckNum, { status: 'error', error: push.data?.error || 'Hub push failed' });
         console.warn(`[Satellite] Hub analysis push failed: ${push.data?.error}`);
       }
     }
@@ -637,10 +716,12 @@ async function analyzeAndPush(localTrack, filePath, deckNum) {
     });
   } catch (e) {
     state.stats.analyze_errors++;
+    setDeckHubStatus(deckNum, { status: 'error', error: e.message });
     console.error(`[Satellite] Analysis failed: ${e.message}`);
-    broadcast({ type: 'analysis_error', track_id: localTrack.id, error: e.message });
+    broadcast({ type: 'analysis_error', track_id: localTrack.id, error: e.message, deck: deckNum });
   } finally {
     analysisInProgress.delete(localTrack.id);
+    broadcast({ type: 'deck_update', deck: deckNum, state: state.decks[deckNum] });
   }
 }
 
@@ -648,6 +729,9 @@ async function syncTrackToHub(localTrack, filePath, deckNum, { resync = false } 
   const active = getActiveHubEntry();
   if (!active?.hub_url) return;
   if (!active.token && active.pair_status !== 'approved') return;
+
+  setDeckHubStatus(deckNum, { status: 'syncing', error: null });
+  broadcast({ type: 'deck_update', deck: deckNum, state: state.decks[deckNum] });
 
   const res = await hub.syncTrack(localTrack);
   if (!res.ok) {
@@ -657,6 +741,8 @@ async function syncTrackToHub(localTrack, filePath, deckNum, { resync = false } 
     if (isNetworkError(state.hub_last_error)) {
       queuePendingSync(localTrack, filePath, deckNum);
     }
+    setDeckHubStatus(deckNum, { status: 'error', error: state.hub_last_error });
+    broadcast({ type: 'deck_update', deck: deckNum, state: state.decks[deckNum] });
     console.warn(`[Satellite] Hub track sync failed: ${state.hub_last_error}`);
     return;
   }
@@ -671,11 +757,19 @@ async function syncTrackToHub(localTrack, filePath, deckNum, { resync = false } 
   hubTrackIds.set(localTrack.filepath, hubTrackId);
   if (state.decks[deckNum]) state.decks[deckNum].track_id = hubTrackId;
 
+  setDeckHubStatus(deckNum, {
+    hub_track_id: hubTrackId,
+    hub_sequence: !!res.data.has_sequence,
+    hub_sequence_name: res.data.sequence_name || '',
+    status: res.data.needs_analysis ? 'queued_analyze' : (res.data.has_sequence ? 'ready' : 'synced'),
+    error: null,
+  });
+  broadcast({ type: 'deck_update', deck: deckNum, state: state.decks[deckNum] });
+
   if (res.data.needs_analysis) {
-    await analyzeAndPush(localTrack, filePath, deckNum);
+    setImmediate(() => analyzeAndPush(localTrack, filePath, deckNum));
   } else if (resync && !res.data.has_sequence && res.data.has_analysis) {
-    // Hub has analysis but no sequence yet — push to trigger generation
-    await pushLocalAnalysisToHub(localTrack, hubTrackId);
+    setImmediate(() => pushLocalAnalysisToHub(localTrack, hubTrackId));
   } else if (res.data.has_sequence) {
     console.log(`[Satellite] Hub already has sequence for track ${hubTrackId}${res.data.sequence_name ? ` ("${res.data.sequence_name}")` : ''}${res.data.sequence_cue_count ? ` (${res.data.sequence_cue_count} cues)` : ''}`);
   }
@@ -684,29 +778,23 @@ async function syncTrackToHub(localTrack, filePath, deckNum, { resync = false } 
 // ─── OS2L handler ───────────────────────────────────────────────────────────
 
 function handleOs2lSubscribed(data) {
-  const active = getActiveHubEntry();
-  if (active?.token || active?.pair_status === 'approved') {
-    hub.forwardOs2l(data).then((res) => {
-      if (res.ok) {
-        state.stats.os2l_forwarded++;
-        if (!state.hub_connected) {
-          state.hub_connected = true;
-          state.hub_last_error = null;
-        }
-      } else {
-        state.hub_last_error = res.data?.error;
-        if (isNetworkError(state.hub_last_error)) {
-          state.hub_connected = false;
-        }
-      }
-    });
-  }
-
   const trigger = data.trigger;
   const value = data.value;
   if (!trigger) return;
 
   const { deck: vdjDeck, key } = os2l.parseTrigger(trigger);
+
+  // OS2L → hub first (play/time latency-sensitive; time coalesced ~50 Hz).
+  if (key === 'play' || key === 'filepath' || key === 'crossfader') {
+    hubForwardOs2l(data);
+  } else if (key === 'time') {
+    const deck = vdjDeckToLogical(vdjDeck);
+    if (deck != null) scheduleOs2lTimeForward(deck, data);
+    else hubForwardOs2l(data);
+  } else {
+    hubForwardOs2l(data);
+  }
+
   if (vdjDeck === null) return;
 
   const deck = vdjDeckToLogical(vdjDeck);
@@ -726,7 +814,14 @@ function handleOs2lSubscribed(data) {
 
     const localTrack = ensureLocalTrack(nextValue, deck);
     state.decks[deck].track_id = localTrack?.id || null;
-    syncTrackToHub(localTrack, nextValue, deck);
+    if (localTrack?.title) state.decks[deck].title = localTrack.title;
+    setDeckHubStatus(deck, { status: 'loading', error: null, hub_sequence: false, hub_sequence_name: '' });
+    setImmediate(() => {
+      syncTrackToHub(localTrack, nextValue, deck).catch((e) => {
+        setDeckHubStatus(deck, { status: 'error', error: e.message });
+        broadcast({ type: 'deck_update', deck, state: state.decks[deck] });
+      });
+    });
     console.log(`[Satellite] Deck ${deck} (VDJ ${vdjDeck}) loaded: ${state.decks[deck].filename}`);
   }
 
@@ -734,7 +829,7 @@ function handleOs2lSubscribed(data) {
 }
 
 function handleOs2lButton(data) {
-  hub.forwardOs2l({ evt: 'btn', ...data });
+  hubForwardOs2l({ evt: 'btn', ...data });
 }
 
 // ─── HTTP API ─────────────────────────────────────────────────────────────────
@@ -779,7 +874,7 @@ app.get('/api/status', (req, res) => {
     os2l_port: config.os2l_port,
     auto_analyze: config.auto_analyze,
     stats: state.stats,
-    decks: state.decks,
+    decks: buildDecksStatusPayload(),
     analysis_version: audioAnalyzer.ANALYSIS_VERSION,
   });
 });
@@ -1086,7 +1181,13 @@ const wss = new WebSocketServer({ server: httpServer });
 
 wss.on('connection', (ws) => {
   wsClients.add(ws);
-  ws.send(JSON.stringify({ type: 'status', ...state, hub_connected: hub.connected }));
+  ws.send(JSON.stringify({
+    type: 'status',
+    hub_connected: state.hub_connected,
+    vdj_connected: state.connected,
+    decks: buildDecksStatusPayload(),
+    stats: state.stats,
+  }));
   ws.on('close', () => wsClients.delete(ws));
 });
 

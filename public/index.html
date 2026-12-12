@@ -1288,6 +1288,16 @@
               </select>
               <span style="font-size:11px;color:var(--text-dim);margin-left:8px">Action taken when a sequence reaches the end of the track</span>
             </div>
+            <div class="config-row">
+              <label>When DJ Pauses</label>
+              <select id="cfgSeqPauseAction" style="padding:4px 8px;border-radius:4px;border:1px solid var(--border);background:var(--bg-secondary);color:var(--text);font-size:12px">
+                <option value="hold">Hold last DMX (movers stay put)</option>
+                <option value="blackout">Blackout (all channels 0)</option>
+                <option value="home">Pan/tilt home (dim rest)</option>
+                <option value="scene">Activate default scene</option>
+              </select>
+              <span style="font-size:11px;color:var(--text-dim);margin-left:8px">Mid-track pause from VirtualDJ / OS2L</span>
+            </div>
           </div>
 
           <div class="config-card" style="margin-top:16px">
@@ -9012,6 +9022,8 @@ async function loadSequencerConfig() {
   document.getElementById('cfgSeqCrossfaderMode').value = config.seq_crossfader_mode || 'gate';
   document.getElementById('cfgSeqDeckFaderDimmer').checked = config.seq_deck_fader_dimmer === '1';
   document.getElementById('cfgSeqEndAction').value = config.seq_end_action || 'none';
+  const cfgSeqPauseAction = document.getElementById('cfgSeqPauseAction');
+  if (cfgSeqPauseAction) cfgSeqPauseAction.value = config.seq_pause_action || 'hold';
 
   // Load linked sequences
   const seqs = await fetch('/api/sequences').then(r => r.json());
@@ -9073,6 +9085,7 @@ document.getElementById('btnSaveSeqConfig').addEventListener('click', () => {
     ['seq_crossfader_mode', document.getElementById('cfgSeqCrossfaderMode').value],
     ['seq_deck_fader_dimmer', document.getElementById('cfgSeqDeckFaderDimmer').checked ? '1' : '0'],
     ['seq_end_action', document.getElementById('cfgSeqEndAction').value],
+    ['seq_pause_action', document.getElementById('cfgSeqPauseAction')?.value || 'hold'],
   ], 'btnSaveSeqConfig');
 });
 

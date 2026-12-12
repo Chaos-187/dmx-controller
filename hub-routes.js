@@ -479,13 +479,13 @@ router.post('/tracks/:id/stems', (req, res) => {
 
 router.post('/os2l', (req, res) => {
   const data = req.body || {};
-  const evt = data.evt || 'subscribed';
-
-  if (evt === 'subscribed' && handleOs2lSubscribed) handleOs2lSubscribed(data);
-  else if (evt === 'btn' && handleOs2lButton) handleOs2lButton(data);
-  else if (evt === 'beat') broadcast?.({ type: 'beat', data, source: 'satellite' });
-
   res.json({ ok: true });
+  setImmediate(() => {
+    const evt = data.evt || 'subscribed';
+    if (evt === 'subscribed' && handleOs2lSubscribed) handleOs2lSubscribed(data);
+    else if (evt === 'btn' && handleOs2lButton) handleOs2lButton(data);
+    else if (evt === 'beat') broadcast?.({ type: 'beat', data, source: 'satellite' });
+  });
 });
 
 router.post('/tracks/:id/analyze', async (req, res) => {
