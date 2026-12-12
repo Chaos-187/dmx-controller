@@ -42,5 +42,7 @@ assert.strictEqual(
   slotBtn.steps['0'].action_sets.down[0].options.gobo_set_id.value,
   7,
 );
+assert.strictEqual(slotBtn.steps['0'].action_sets.down[0].options.fixture_type_id.value, '0');
+assert.strictEqual(slotBtn.steps['0'].action_sets.down[0].options.group_id.value, '');
 
 console.log('companion-config-gobos.test.cjs OK');

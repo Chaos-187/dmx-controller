@@ -621,9 +621,12 @@ function chunkGoboSlots(slots, cols, rows) {
 }
 
 function mkGoboSlotButton(entry, slot) {
-  const options = { slot_index: slot.index };
-  if (entry.gobo_set_id) options.gobo_set_id = entry.gobo_set_id;
-  else if (entry.fixture_type_id) options.fixture_type_id = entry.fixture_type_id;
+  const options = {
+    slot_index: slot.index,
+    gobo_set_id: entry.gobo_set_id ? entry.gobo_set_id : 0,
+    fixture_type_id: entry.gobo_set_id ? '0' : String(entry.fixture_type_id || 0),
+    group_id: '',
+  };
   const lum = slot.color
     ? (slot.color.r || 0) + (slot.color.g || 0) + (slot.color.b || 0)
     : 0;

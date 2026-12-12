@@ -928,6 +928,20 @@ function handleCCMessage(cc, value) {
 
 // ─── Color DMX Helper ───────────────────────────────────────────────────────
 
+const { applyLiveColorOverrideForEffectFix } = require('./effects-engine');
+
+/** Fixtures currently driven by a QA/MIDI effect loop (patterns should not be stomped by solid color). */
+function fixtureIdsInRunningQaEffects() {
+  const ids = new Set();
+  if (!runningQaEffects) return ids;
+  for (const st of Object.values(runningQaEffects)) {
+    if (st?.fixtureIds) {
+      for (const id of st.fixtureIds) ids.add(Number(id));
+    }
+  }
+  return ids;
+}
+
 /**
  * Send a color to all (or group-filtered) fixtures via DMX.
  * Applies the current master dimmer. Returns the list of affected fixture IDs.
@@ -939,11 +953,16 @@ function sendColorToDmx(red, green, blue, white, group_id, activate, onlyFixture
   const onlySet = Array.isArray(onlyFixtureIds) && onlyFixtureIds.length
     ? new Set(onlyFixtureIds.map((id) => Number(id)))
     : null;
+  const qaEffectFixtures = fixtureIdsInRunningQaEffects();
+  const liveColorLatch = !!(activeColorOverride || touchOverrides?.activeColorOverride);
 
   for (const fix of channelMap) {
     if (onlySet && !onlySet.has(Number(fix.id))) continue;
     if (!onlySet && group_id && !(fix.group_ids || []).includes(group_id)) continue;
-    if (isAnySequencePlaying?.() && (fix.cell_count || 0) > 0) continue;
+    if ((fix.cell_count || 0) > 0) {
+      if (isAnySequencePlaying?.()) continue;
+      if (liveColorLatch && qaEffectFixtures.has(Number(fix.id))) continue;
+    }
     if (touchOverrides?.disabledFixtures?.size) {
       const nid = Number(fix.id);
       if (touchOverrides.disabledFixtures.has(fix.id) || (Number.isFinite(nid) && touchOverrides.disabledFixtures.has(nid))) {
@@ -1509,14 +1528,22 @@ function executeMidiAction(mapping, isOn) {
                 const fixtureId = fixtureIds[fi];
                 const fix = fixtureByIdMap.get(fixtureId);
                 if (!fix || !isFixtureCompatibleWithEffect(effect, fix)) continue;
+                let baseValues = { red: 255, green: 255, blue: 255, white: 255, dimmer: 255 };
+                let effectParams = { _effectSpeed: touchOverrides.effectSpeed };
+                const stored = runningQaEffects[slot]?.effectParams;
+                if (stored && typeof stored === 'object') Object.assign(effectParams, stored);
+                const withLiveColor = applyLiveColorOverrideForEffectFix(
+                  fix, baseValues, effectParams, touchOverrides.activeColorOverride,
+                );
+                baseValues = withLiveColor.effectBaseVals;
+                effectParams = withLiveColor.effectParams;
                 for (const ch of fix.channels) {
                   let progress = effect.type === 'color_fade' ? (elapsed % 4) / 4 : elapsed;
-                  const baseValues = { red: 255, green: 255, blue: 255, white: 255, dimmer: 255 };
                   const channelCtx = buildChannelCtx(ch, fix);
                   channelCtx._fixtureOrdinal = fi;
                   channelCtx._fixtureCount = fixtureIds.length;
                   channelCtx._rigFixtureCount = channelMap.length;
-                  let value = computeEffectValue(effect, ch.type, progress, baseValues, { _effectSpeed: touchOverrides.effectSpeed }, channelCtx);
+                  let value = computeEffectValue(effect, ch.type, progress, baseValues, effectParams, channelCtx);
                   if (value !== null && value !== undefined) {
                     if (!chUpdates[fix.universe]) chUpdates[fix.universe] = {};
                     let finalVal = Math.max(0, Math.min(255, Math.round(value)));

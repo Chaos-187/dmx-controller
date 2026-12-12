@@ -75,6 +75,7 @@ const {
   isMoverSpeedChannel,
   moverHardwareSpeedRateFromDmx,
   moverPanTiltSpeedSliderToDmx,
+  applyLiveColorOverrideForEffectFix,
 } = require('./effects-engine');
 
 // ─── Authentication Helpers ─────────────────────────────────────────────────
@@ -3196,33 +3197,14 @@ function clearSequenceColorOverride() {
   }
 }
 
-function liveColorOverrideAppliesToFixture(fix, ov) {
-  if (!ov) return false;
-  if (ov.group_id && !(fix.group_ids || []).includes(ov.group_id)) return false;
-  return true;
-}
-
 /** Recolor multicell effect base values from live Stream Deck / MIDI override (patterns keep running). */
 function applyLiveColorOverrideForMulticell(fixMap, effectBaseVals, effectParams) {
-  const ov = touchOverrides.activeColorOverride;
-  if (!ov || (fixMap.cell_count || 0) <= 0) {
-    return { effectBaseVals, effectParams };
-  }
-  if (!liveColorOverrideAppliesToFixture(fixMap, ov)) {
-    return { effectBaseVals, effectParams };
-  }
-
-  const base = { ...effectBaseVals };
-  if (ov.red != null) base.red = ov.red;
-  if (ov.green != null) base.green = ov.green;
-  if (ov.blue != null) base.blue = ov.blue;
-  if (ov.white != null) base.white = ov.white;
-  if (base.dimmer === undefined) base.dimmer = effectBaseVals.dimmer ?? 255;
-
-  return {
-    effectBaseVals: base,
-    effectParams: { ...effectParams, live_color_override: true, color_mode: 'base' },
-  };
+  return applyLiveColorOverrideForEffectFix(
+    fixMap,
+    effectBaseVals,
+    effectParams,
+    touchOverrides.activeColorOverride,
+  );
 }
 
 function sequenceForClient(seq) {
@@ -4427,22 +4409,29 @@ app.post('/api/effects/run', (req, res) => {
       if (!fix) continue;
       if (!isFixtureCompatibleWithEffect(eff, fix)) continue;
 
+      let baseValues = { red: 255, green: 255, blue: 255, white: 255, dimmer: 255 };
+      let perFixParams = { ...effectParams };
+      const withLiveColor = applyLiveColorOverrideForEffectFix(
+        fix, baseValues, perFixParams, touchOverrides.activeColorOverride,
+      );
+      baseValues = withLiveColor.effectBaseVals;
+      perFixParams = withLiveColor.effectParams;
+
       for (const ch of fix.channels) {
         let progress;
         if (eff.type === 'color_fade') {
           progress = (elapsed % 4) / 4;
         } else if (MOVING_HEAD_EFFECT_TYPES.has(eff.type)) {
-          progress = moverProgressFromElapsedSeconds(elapsed, effectParams, eff.effect_data || {});
+          progress = moverProgressFromElapsedSeconds(elapsed, perFixParams, eff.effect_data || {});
         } else {
           progress = elapsed;
         }
 
-        const baseValues = { red: 255, green: 255, blue: 255, white: 255, dimmer: 255 };
         const channelCtx = buildChannelCtx(ch, fix);
         channelCtx._fixtureOrdinal = fi;
         channelCtx._fixtureCount = st.fixtureIds.length;
         channelCtx._rigFixtureCount = allFixtures.length;
-        let value = computeEffectValue(eff, ch.type, progress, baseValues, effectParams, channelCtx);
+        let value = computeEffectValue(eff, ch.type, progress, baseValues, perFixParams, channelCtx);
 
         if (value !== null && value !== undefined) {
           if (!channelUpdates[fix.universe]) channelUpdates[fix.universe] = {};

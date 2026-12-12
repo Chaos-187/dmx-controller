@@ -89,6 +89,36 @@ function useHslColors(data, params) {
   return mode === 'hsl';
 }
 
+/** True when a latched Stream Deck / touch color should recolor this fixture. */
+function liveColorOverrideAppliesToFixture(fix, ov) {
+  if (!ov || !fix) return false;
+  if (ov.group_id && !(fix.group_ids || []).includes(ov.group_id)) return false;
+  return true;
+}
+
+/**
+ * Recolor multicell (and pixel) effect base values from live override — pattern motion keeps running.
+ */
+function applyLiveColorOverrideForEffectFix(fix, effectBaseVals, effectParams, activeColorOverride) {
+  const ov = activeColorOverride;
+  if (!ov || (fix.cell_count || 0) <= 0) {
+    return { effectBaseVals, effectParams };
+  }
+  if (!liveColorOverrideAppliesToFixture(fix, ov)) {
+    return { effectBaseVals, effectParams };
+  }
+  const base = { ...effectBaseVals };
+  if (ov.red != null) base.red = ov.red;
+  if (ov.green != null) base.green = ov.green;
+  if (ov.blue != null) base.blue = ov.blue;
+  if (ov.white != null) base.white = ov.white;
+  if (base.dimmer === undefined) base.dimmer = effectBaseVals.dimmer ?? 255;
+  return {
+    effectBaseVals: base,
+    effectParams: { ...effectParams, live_color_override: true, color_mode: 'base' },
+  };
+}
+
 /** Palette stops or full HSL spectrum (Touch3 / live "Rainbow" preset). */
 function useSpectrumColors(data, params) {
   return usePaletteColors(data, params) || useHslColors(data, params);
@@ -1986,4 +2016,6 @@ module.exports = {
   shutterOpenDmxForChannel,
   moverAbsoluteAxisDmx,
   mirrorMotorDmx,
+  liveColorOverrideAppliesToFixture,
+  applyLiveColorOverrideForEffectFix,
 };
