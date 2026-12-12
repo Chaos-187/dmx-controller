@@ -47,6 +47,7 @@ export type EffectRow = { id: number; name: string; type: string; fixture_target
 export type GroupRow = { id: number; name: string; fixture_ids: number[] }
 export type FixtureRow = { id: number; name: string; category?: string; type_name?: string; channels?: { type: string }[] }
 export type SequenceRow = { id: number; name: string }
+export type MoverPresetRow = { id: number; name: string; icon?: string }
 
 export type DmxState = {
 	dmxOutput: boolean
@@ -91,6 +92,7 @@ export class DmxControllerClient {
 	groups: GroupRow[] = []
 	fixtures: FixtureRow[] = []
 	sequences: SequenceRow[] = []
+	moverPresets: MoverPresetRow[] = []
 
 	onChange: (() => void) | null = null
 	onLog: ((level: LogLevel, message: string) => void) | null = null
@@ -384,18 +386,20 @@ export class DmxControllerClient {
 	}
 
 	async refreshLists(): Promise<void> {
-		const [scenes, effects, groups, fixtures, sequences] = await Promise.all([
+		const [scenes, effects, groups, fixtures, sequences, moverPresets] = await Promise.all([
 			this.fetch<SceneRow[]>('/api/scenes'),
 			this.fetch<EffectRow[]>('/api/effects'),
 			this.fetch<GroupRow[]>('/api/groups'),
 			this.fetch<FixtureRow[]>('/api/fixtures'),
 			this.fetch<SequenceRow[]>('/api/sequences'),
+			this.fetchOptional<MoverPresetRow[]>('/api/mover-presets', []),
 		])
 		this.scenes = scenes
 		this.effects = effects
 		this.groups = groups
 		this.fixtures = fixtures
 		this.sequences = sequences
+		this.moverPresets = moverPresets
 	}
 
 	private async fetchOptional<T>(path: string, fallback: T): Promise<T> {
@@ -526,6 +530,43 @@ export class DmxControllerClient {
 		})
 		this.state.disabledFixtures = res.disabledFixtures || []
 		this.notify()
+	}
+
+	resolveMoverPresetId(presetIdRaw: string | number | undefined, presetName?: string): number {
+		const name = presetName?.trim()
+		if (name) {
+			const exact = this.moverPresets.find((p) => p.name === name)
+			if (exact) return exact.id
+			const norm = normalizeEffectName(name)
+			const loose = this.moverPresets.find((p) => normalizeEffectName(p.name) === norm)
+			if (loose) return loose.id
+		}
+		const id = Number(presetIdRaw)
+		if (Number.isFinite(id) && id > 0) {
+			const byId = this.moverPresets.find((p) => p.id === id)
+			if (byId) return byId.id
+		}
+		throw new Error(`Mover preset not found: ${name || presetIdRaw || '(empty)'}`)
+	}
+
+	async applyMoverPreset(presetId: number, groupId?: number): Promise<void> {
+		const body: Record<string, unknown> = { preset_id: presetId }
+		if (groupId != null && groupId > 0) body.group_id = groupId
+		await this.fetch('/api/companion/mover-preset', {
+			method: 'POST',
+			body: JSON.stringify(body),
+		})
+	}
+
+	async clearMovementOverride(opts: { groupId?: number; all?: boolean } = {}): Promise<void> {
+		const body: Record<string, unknown> = {}
+		if (opts.all) body.all = true
+		else if (opts.groupId != null && opts.groupId > 0) body.group_id = opts.groupId
+		else body.all = true
+		await this.fetch('/api/companion/clear-movement', {
+			method: 'POST',
+			body: JSON.stringify(body),
+		})
 	}
 
 	resolveSceneId(sceneIdRaw: string | number | undefined, sceneName?: string): number {
@@ -711,5 +752,9 @@ export class DmxControllerClient {
 
 	sequenceChoices(): Choice[] {
 		return this.sequences.map((s) => ({ id: String(s.id), label: s.name }))
+	}
+
+	moverPresetChoices(): Choice[] {
+		return this.moverPresets.map((p) => ({ id: String(p.id), label: p.name }))
 	}
 }

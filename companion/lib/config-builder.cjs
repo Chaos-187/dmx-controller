@@ -263,6 +263,7 @@ function addNavBar(controls, cols, rows, pageMap, currentPageName, navSection) {
       { key: 'Fixtures', label: 'Fixtures' },
       { key: 'Scenes', label: 'Scenes' },
       ...(pageMap.Gobos ? [{ key: 'Gobos', label: 'Gobos' }] : []),
+      ...(pageMap.Movers ? [{ key: 'Movers', label: 'Movers' }] : []),
       { key: 'Colors', label: 'Colors' },
       { key: 'Color FX', label: 'Color\nFX' },
       { key: 'Cell FX', label: 'Cell\nFX' },
@@ -400,6 +401,7 @@ function buildHomePage(pageMap, midiMappings, effects, cols, rows) {
     mkPageShortcut('Fixtures', 'Fixtures', pageMap, 0x48484a),
     mkPageShortcut('Scenes', 'Scenes', pageMap, 0x5856d6),
     ...(pageMap.Gobos ? [mkPageShortcut('Gobos', 'Gobos', pageMap, 0x5e35b1)] : []),
+    ...(pageMap.Movers ? [mkPageShortcut('Movers', 'Movers', pageMap, 0x2e7d32)] : []),
     mkPageShortcut('Colors', 'Colors', pageMap, 0x0a84ff),
     mkPageShortcut('Color FX', 'Color\nFX', pageMap, 0x0a84ff),
     mkPageShortcut('Cell FX', 'Cell\nFX', pageMap, 0x0a84ff),
@@ -650,6 +652,43 @@ function mkClearGoboButton() {
   });
 }
 
+function mkMoverPresetButton(preset) {
+  const label = (preset.icon ? `${preset.icon} ` : '') + (preset.name || `Preset ${preset.id}`);
+  return mkButton({
+    text: labelText(label),
+    bgcolor: 0x2e7d32,
+    color: 0xffffff,
+    down: [mkAction('apply_mover_preset', {
+      preset_id: String(preset.id),
+      preset_name: preset.name || '',
+      group_id: '',
+    })],
+  });
+}
+
+function mkClearMovementButton() {
+  return mkButton({
+    text: 'CLEAR\nMOVE',
+    bgcolor: 0x444444,
+    color: 0xffffff,
+    down: [mkAction('clear_movement_override', { scope: 'all', group_id: '' })],
+  });
+}
+
+function buildMoversPage(moverPresets, cols, rows, pageMap) {
+  const contentRows = rows - 1;
+  const maxItems = cols * contentRows;
+  const items = (moverPresets || [])
+    .slice()
+    .sort((a, b) => String(a.name).localeCompare(String(b.name)))
+    .map(mkMoverPresetButton);
+  items.push(mkClearMovementButton());
+  const controls = {};
+  fillGrid(controls, cols, contentRows, items.slice(0, maxItems));
+  addNavBar(controls, cols, rows, pageMap, 'Movers');
+  return mkPage('Movers', controls, cols, rows);
+}
+
 function buildGobosHubPage(goboCatalog, cols, rows, pageMap) {
   const contentRows = rows - 1;
   const maxItems = cols * contentRows;
@@ -696,7 +735,7 @@ function buildGoboSetPage(entry, slotsChunk, pageIndex, pageCount, pageNums, col
 }
 
 /** Assign page numbers before building buttons (nav needs final pageMap). */
-function computePageLayout(goboCatalog, cols, rows) {
+function computePageLayout(goboCatalog, moverPresets, cols, rows) {
   let pageNum = 1;
   const pageMap = {};
   const goboSetPages = [];
@@ -719,6 +758,10 @@ function computePageLayout(goboCatalog, cols, rows) {
     }
   }
 
+  if (moverPresets?.length) {
+    pageMap.Movers = pageNum++;
+  }
+
   pageMap.Colors = pageNum++;
   for (const name of PAGE_NAMES) {
     pageMap[name] = pageNum++;
@@ -736,8 +779,9 @@ function buildCompanionConfig(opts) {
   const fixtures = opts.fixtures || [];
   const scenes = opts.scenes || [];
   const goboCatalog = opts.goboCatalog || [];
+  const moverPresets = opts.moverPresets || [];
 
-  const { pageMap, goboSetPages } = computePageLayout(goboCatalog, cols, rows);
+  const { pageMap, goboSetPages } = computePageLayout(goboCatalog, moverPresets, cols, rows);
   const pages = {};
   let pageNum = 1;
 
@@ -754,6 +798,10 @@ function buildCompanionConfig(opts) {
         );
       }
     }
+  }
+
+  if (moverPresets.length) {
+    pages[String(pageNum++)] = buildMoversPage(moverPresets, cols, rows, pageMap);
   }
 
   pages[String(pageNum++)] = buildColorsPage(midiMappings, effects, cols, rows, pageMap);

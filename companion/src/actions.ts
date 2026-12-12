@@ -30,6 +30,8 @@ export type ActionsSchema = {	dmx_output: { options: { mode: string } }
 	refresh_lists: { options: Record<string, never> }
 	set_gobo: { options: { gobo_set_id: number; fixture_type_id: string; slot_index: number; group_id: string } }
 	clear_gobo: { options: Record<string, never> }
+	apply_mover_preset: { options: { preset_id: string; preset_name: string; group_id: string } }
+	clear_movement_override: { options: { scope: string; group_id: string } }
 }
 
 function logAction(self: ModuleInstance, action: string, detail?: Record<string, unknown>): void {
@@ -302,6 +304,89 @@ export function UpdateActions(self: ModuleInstance): void {
 				logAction(self, 'clear_gobo', {})
 				if (!requireClient(self, client, 'clear_gobo')) return
 				await client!.trigger('gobo_clear', {}, 'on')
+			},
+		},
+
+		apply_mover_preset: {
+			name: 'Apply Mover Preset (movement override)',
+			options: [
+				{
+					id: 'preset_name',
+					type: 'textinput',
+					label: 'Preset name (Config → Movers)',
+					default: '',
+				},
+				{
+					id: 'preset_id',
+					type: 'textinput',
+					label: 'Preset ID (fallback if name empty)',
+					default: '',
+				},
+				{
+					id: 'group_id',
+					type: 'textinput',
+					label: 'Group ID (optional — only fixtures in group)',
+					default: '',
+				},
+			],
+			callback: async (event) => {
+				if (!requireClient(self, client, 'apply_mover_preset')) return
+				const presetName = String(optionValue(event.options.preset_name) || '').trim()
+				const groupRaw = String(optionValue(event.options.group_id) ?? '').trim()
+				let presetId: number
+				try {
+					presetId = client!.resolveMoverPresetId(
+						String(optionValue(event.options.preset_id) || ''),
+						presetName || undefined,
+					)
+				} catch (err) {
+					self.log('error', `apply_mover_preset: ${(err as Error).message}`)
+					return
+				}
+				const groupId = groupRaw ? Number(groupRaw) : undefined
+				logAction(self, 'apply_mover_preset', { preset_id: presetId, preset_name: presetName, group_id: groupRaw })
+				try {
+					await client!.applyMoverPreset(presetId, groupId)
+				} catch (err) {
+					self.log('error', `apply_mover_preset failed: ${(err as Error).message}`)
+				}
+			},
+		},
+
+		clear_movement_override: {
+			name: 'Clear Movement Override',
+			options: [
+				{
+					id: 'scope',
+					type: 'dropdown',
+					label: 'Scope',
+					default: 'all',
+					choices: [
+						{ id: 'all', label: 'All latched movers' },
+						{ id: 'group', label: 'Group only' },
+					],
+				},
+				{
+					id: 'group_id',
+					type: 'textinput',
+					label: 'Group ID (when scope = group)',
+					default: '',
+				},
+			],
+			callback: async (event) => {
+				if (!requireClient(self, client, 'clear_movement_override')) return
+				const scope = String(optionValue(event.options.scope) || 'all')
+				const groupRaw = String(optionValue(event.options.group_id) ?? '').trim()
+				logAction(self, 'clear_movement_override', { scope, group_id: groupRaw })
+				try {
+					if (scope === 'group' && groupRaw) {
+						await client!.clearMovementOverride({ groupId: Number(groupRaw) })
+					} else {
+						await client!.clearMovementOverride({ all: true })
+					}
+				} catch (err) {
+					self.log('error', `clear_movement_override failed: ${(err as Error).message}`)
+				}
 			},
 		},
 

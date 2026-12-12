@@ -3635,34 +3635,103 @@ app.post('/api/touch/movement-override', (req, res) => {
   res.json({ ok: true });
 });
 
-// Apply a saved mover preset server-side (touch UIs stay DMX-free)
-app.post('/api/touch/mover-preset', (req, res) => {
-  const preset = db.getMoverPreset(+req.body.presetId);
-  if (!preset || !preset.positions) return res.status(404).json({ error: 'Preset not found' });
-  const only = Array.isArray(req.body.fixtureIds) ? new Set(req.body.fixtureIds.map(normalizeFixtureId)) : null;
+function resolveMoverPresetFixtureFilter({ fixtureIds, groupId } = {}) {
+  if (Array.isArray(fixtureIds) && fixtureIds.length) {
+    return new Set(fixtureIds.map(normalizeFixtureId));
+  }
+  if (groupId != null && groupId !== '') {
+    const g = db.getGroup(+groupId);
+    if (g?.fixture_ids?.length) return new Set(g.fixture_ids.map(normalizeFixtureId));
+  }
+  return null;
+}
 
+function pushMoverAxisToUpdates(channelUpdates, fix, pos) {
+  if (!channelUpdates[fix.universe]) channelUpdates[fix.universe] = [];
+  for (const ch of fix.channels) {
+    const channelCtx = buildChannelCtx(ch, fix);
+    if (pos.pan !== undefined && (ch.type === 'pan' || ch.type === 'pan_fine')) {
+      const v = moverAbsoluteAxisDmx(ch.type, 'pan', pos.pan, channelCtx);
+      if (v != null) channelUpdates[fix.universe].push({ ch: ch.dmx_address, val: v });
+    }
+    if (pos.tilt !== undefined && (ch.type === 'tilt' || ch.type === 'tilt_fine')) {
+      const v = moverAbsoluteAxisDmx(ch.type, 'tilt', pos.tilt, channelCtx);
+      if (v != null) channelUpdates[fix.universe].push({ ch: ch.dmx_address, val: v });
+    }
+  }
+}
+
+/** Apply Config → Movers preset: DMX pan/tilt + latch movement override (sequence won't move those heads). */
+function applyMoverPresetHub(presetId, { fixtureIds = null, groupId = null } = {}) {
+  const preset = db.getMoverPreset(+presetId);
+  if (!preset?.positions?.length) return { error: 'Preset not found' };
+
+  const only = resolveMoverPresetFixtureFilter({ fixtureIds, groupId });
   const channelUpdates = {};
   const affectedIds = [];
+
   for (const pos of preset.positions) {
     const fix = getFixtureChannelMapByIdCached(normalizeFixtureId(pos.fixture_id));
     if (!fix || isFixtureDisabled(fix.id)) continue;
-    if (only && !only.has(fix.id)) continue;
+    const fid = normalizeFixtureId(fix.id);
+    if (only && !only.has(fid) && !only.has(fix.id)) continue;
     affectedIds.push(fix.id);
-    if (!channelUpdates[fix.universe]) channelUpdates[fix.universe] = [];
-    for (const ch of fix.channels) {
-      if (ch.type === 'pan' && pos.pan !== undefined) channelUpdates[fix.universe].push({ ch: ch.dmx_address, val: pos.pan });
-      if (ch.type === 'tilt' && pos.tilt !== undefined) channelUpdates[fix.universe].push({ ch: ch.dmx_address, val: pos.tilt });
-    }
+    pushMoverAxisToUpdates(channelUpdates, fix, pos);
     touchOverrides.movementOverrideFixtures.add(fix.id);
   }
+
+  if (!affectedIds.length) return { error: 'No matching fixtures in this preset (check group filter)' };
+
   if (dmxOutputEnabled) {
     for (const [u, channels] of Object.entries(channelUpdates)) {
-      artnetServer.setChannels(+u, channels);
-      dmxUsbServer.setChannels(+u, channels);
+      if (channels.length) {
+        artnetServer.setChannels(+u, channels);
+        dmxUsbServer.setChannels(+u, channels);
+      }
     }
   }
-  console.log(`[TOUCH] Mover preset "${preset.name}" applied to ${affectedIds.length} fixture(s)`);
-  res.json({ ok: true, fixtureIds: affectedIds });
+  if (isAnySequencePlaying?.()) nudgeActiveSequenceFrames?.();
+
+  console.log(`[MOVER] Preset "${preset.name}" → ${affectedIds.length} fixture(s) (movement override ON)`);
+  return { ok: true, preset_id: preset.id, name: preset.name, fixtureIds: affectedIds };
+}
+
+function clearMovementOverrideHub({ fixtureIds = null, groupId = null, all = false } = {}) {
+  let ids;
+  if (all) {
+    ids = [...touchOverrides.movementOverrideFixtures];
+  } else if (Array.isArray(fixtureIds) && fixtureIds.length) {
+    ids = fixtureIds.map(normalizeFixtureId);
+  } else if (groupId != null && groupId !== '') {
+    const g = db.getGroup(+groupId);
+    ids = (g?.fixture_ids || []).map(normalizeFixtureId);
+  } else {
+    ids = [...touchOverrides.movementOverrideFixtures];
+  }
+
+  for (const id of ids) {
+    const fid = normalizeFixtureId(id);
+    touchOverrides.movementOverrideFixtures.delete(fid);
+    touchOverrides.movementOverrideFixtures.delete(id);
+    touchOverrides.moverSpeedOverrideFixtures.delete(fid);
+    touchOverrides.moverSpeedOverrideFixtures.delete(id);
+    touchOverrides.moverSpeedOverrideByFixture.delete(fid);
+    touchOverrides.moverSpeedOverrideByFixture.delete(id);
+  }
+  if (ids.length) {
+    console.log(`[MOVER] Movement override cleared for ${ids.length} fixture(s)`);
+  }
+  return { ok: true, cleared: ids.length };
+}
+
+// Apply a saved mover preset server-side (touch UIs stay DMX-free)
+app.post('/api/touch/mover-preset', (req, res) => {
+  const result = applyMoverPresetHub(+req.body.presetId, {
+    fixtureIds: req.body.fixtureIds,
+    groupId: req.body.groupId,
+  });
+  if (result.error) return res.status(result.error === 'Preset not found' ? 404 : 400).json(result);
+  res.json(result);
 });
 
 // Manual pan/tilt/speed for movers, computed server-side
@@ -3856,6 +3925,8 @@ companionRoutes.init({
   setSeqNoMirrorSpin,
   applySequenceOutputOwner,
   getFixtureChannelMapCached,
+  applyMoverPresetHub,
+  clearMovementOverrideHub,
 });
 companionRoutes.registerRoutes(app);
 

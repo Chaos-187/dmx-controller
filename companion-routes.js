@@ -16,6 +16,8 @@ let getSeqNoMirrorSpin;
 let setSeqNoMirrorSpin;
 let applySequenceOutputOwner;
 let getFixtureChannelMapCached;
+let applyMoverPresetHub;
+let clearMovementOverrideHub;
 
 function init(deps) {
   midiController = deps.midiController;
@@ -26,6 +28,8 @@ function init(deps) {
   setSeqNoMirrorSpin = deps.setSeqNoMirrorSpin || null;
   if (deps.applySequenceOutputOwner) applySequenceOutputOwner = deps.applySequenceOutputOwner;
   getFixtureChannelMapCached = deps.getFixtureChannelMapCached || null;
+  applyMoverPresetHub = deps.applyMoverPresetHub || null;
+  clearMovementOverrideHub = deps.clearMovementOverrideHub || null;
 }
 
 function setApplySequenceOutputOwner(fn) {
@@ -93,6 +97,40 @@ function registerRoutes(app) {
       }
       midiController.clearCompanionColorOverride();
       res.json({ ok: true });
+    } catch (e) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  app.post('/api/companion/mover-preset', (req, res) => {
+    if (!applyMoverPresetHub) return res.status(503).json({ error: 'Mover preset not available' });
+    const { preset_id, presetId, group_id, fixture_ids } = req.body || {};
+    const id = +(preset_id ?? presetId);
+    if (!id) return res.status(400).json({ error: 'preset_id required' });
+    try {
+      const result = applyMoverPresetHub(id, {
+        groupId: group_id,
+        fixtureIds: fixture_ids,
+      });
+      if (result.error) return res.status(400).json(result);
+      broadcast?.({ type: 'movementOverride', fixtureIds: result.fixtureIds, preset_id: result.preset_id });
+      res.json(result);
+    } catch (e) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  app.post('/api/companion/clear-movement', (req, res) => {
+    if (!clearMovementOverrideHub) return res.status(503).json({ error: 'Clear movement not available' });
+    const { group_id, fixture_ids, all } = req.body || {};
+    try {
+      const result = clearMovementOverrideHub({
+        groupId: group_id,
+        fixtureIds: fixture_ids,
+        all: !!all || (!group_id && !fixture_ids?.length),
+      });
+      broadcast?.({ type: 'movementOverride', cleared: result.cleared });
+      res.json(result);
     } catch (e) {
       res.status(500).json({ error: e.message });
     }
@@ -167,8 +205,9 @@ function registerRoutes(app) {
     const scenes = db.getScenes();
     const effectList = effects.length > 0 ? effects : defaultEffects;
     const goboCatalog = db ? buildGoboCatalog(db) : [];
+    const moverPresets = db ? db.getMoverPresets() : [];
     const config = buildCompanionConfig({
-      layout, host, port, effects: effectList, midiMappings, fixtures, scenes, goboCatalog,
+      layout, host, port, effects: effectList, midiMappings, fixtures, scenes, goboCatalog, moverPresets,
     });
     const filename = `dmx-controller-${layout}.companionconfig`;
 
@@ -193,7 +232,7 @@ function registerRoutes(app) {
           download: '/api/companion/config?layout=streamdeck-xl',
         },
       ],
-      pages: ['Home', 'Fixtures', 'Scenes', 'Gobos (+ per-wheel slot pages)', 'Colors', 'Color FX', 'Cell FX', 'Mover FX', 'Rig FX', 'Mirror FX'],
+      pages: ['Home', 'Fixtures', 'Scenes', 'Gobos (+ slot pages)', 'Movers (position presets)', 'Colors', 'Color FX', 'Cell FX', 'Mover FX', 'Rig FX', 'Mirror FX'],
     });
   });
 }
@@ -210,8 +249,9 @@ function writeConfigFiles({ host = '127.0.0.1', port = 80, outDir } = {}) {
 
   for (const layout of ['streamdeck15', 'streamdeck-xl']) {
     const goboCatalog = db ? buildGoboCatalog(db) : [];
+    const moverPresets = db ? db.getMoverPresets() : [];
     const config = buildCompanionConfig({
-      layout, host, port, effects: effectList, midiMappings, fixtures, scenes, goboCatalog,
+      layout, host, port, effects: effectList, midiMappings, fixtures, scenes, goboCatalog, moverPresets,
     });
     const file = path.join(target, `dmx-controller-${layout}.companionconfig`);
     fs.writeFileSync(file, JSON.stringify(config, null, 2));
