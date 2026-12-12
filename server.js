@@ -68,6 +68,7 @@ const {
   RIG_EFFECT_TYPES, SOUND_EFFECT_TYPES,
   PAN_TILT, COLOR_CHANNELS,
   hasShutterStrobeChannel, getShutterOpenDmxValue, getShutterOffDmxValue, mapShutterStrobeValue, ensureShutterOpenInUpdates,
+  ensureManualProgramChannelsForRgbOutput, fixtureHasHardwareStrobeRange, getManualControlDmxForChannel,
   findFixtureShutterChannel, shutterOpenDmxForChannel,
   moverAbsoluteAxisDmx,
   mirrorMotorDmx,
@@ -1584,6 +1585,7 @@ function applyGoboConfigPreviewToDmx(fixtures, { slot_index, slot, aim_only }) {
     }
   }
   ensureShutterOpenInUpdates(channelUpdates, fixtures, { applyInvertFn: applyInvert });
+  ensureManualProgramChannelsForRgbOutput(channelUpdates, fixtures, { applyInvertFn: applyInvert });
   return channelUpdates;
 }
 
@@ -4605,6 +4607,7 @@ app.post('/api/effects/run', (req, res) => {
 
     const qaFixtures = st.fixtureIds.map(id => getFixtureChannelMapByIdCached(id)).filter(Boolean);
     ensureShutterOpenInUpdates(channelUpdates, qaFixtures, { applyInvertFn: applyInvert });
+    ensureManualProgramChannelsForRgbOutput(channelUpdates, qaFixtures, { applyInvertFn: applyInvert });
 
     for (const [u, chMap] of Object.entries(channelUpdates)) {
       const channels = Object.entries(chMap).map(([ch, val]) => ({ ch: +ch, val }));
@@ -5154,6 +5157,7 @@ function processSceneEffects(scene, startTime) {
     }
   }
   ensureShutterOpenInUpdates(channelUpdates, sceneFixtures, { applyInvertFn: applyInvert });
+  ensureManualProgramChannelsForRgbOutput(channelUpdates, sceneFixtures, { applyInvertFn: applyInvert });
 
   sendChannelUpdates(channelUpdates);
 }
@@ -5186,6 +5190,7 @@ function applyChannelValues(fix, channelValues, channelUpdates) {
     }
   }
   ensureShutterOpenInUpdates(channelUpdates, [fix], { applyInvertFn: applyInvert });
+  ensureManualProgramChannelsForRgbOutput(channelUpdates, [fix], { applyInvertFn: applyInvert });
 }
 
 /**
@@ -6518,6 +6523,7 @@ function handleSequenceCommand(ws, msg) {
         previewUpdates[uni][ch.dmx_address] = v;
       }
       ensureShutterOpenInUpdates(previewUpdates, [fixMap], { applyInvertFn: applyInvert });
+      ensureManualProgramChannelsForRgbOutput(previewUpdates, [fixMap], { applyInvertFn: applyInvert });
       for (const [uni, chMap] of Object.entries(previewUpdates)) {
         if (!dmxUniverses[uni]) dmxUniverses[uni] = Buffer.alloc(512, 0);
         for (const [addr, v] of Object.entries(chMap)) {
@@ -6688,6 +6694,7 @@ function buildChannelCtx(ch, fix) {
     motion_range: fix.motion_range,
     _hasPanFine: hasPanFine,
     _hasTiltFine: hasTiltFine,
+    _fixtureHasHwStrobe: fixtureHasHardwareStrobeRange(fix.channels),
     // Rig position data for rig-wide effects (fixture-level defaults)
     _rigPosition:  fix.rig_x ?? 0.5,
     _rigPositionY: fix.rig_y ?? 0.5,   // depth: 0=front/audience, 1=back/stage
@@ -7242,6 +7249,10 @@ function processSequenceAtTime(deckNum, timeMs, opts = {}) {
     activeCues.filter(c => c.cue_type === 'strobe').map(c => c.fixture_id).filter(Boolean),
   );
   ensureShutterOpenInUpdates(channelUpdates, allFixtures, { activeStrobeFixtureIds, applyInvertFn: applyInvert });
+  ensureManualProgramChannelsForRgbOutput(channelUpdates, allFixtures, {
+    activeStrobeFixtureIds,
+    applyInvertFn: applyInvert,
+  });
   applyActiveColorOverrideToUpdates(channelUpdates, fixturesWithFx);
   applyActiveGoboOverrideToUpdates(channelUpdates);
   applyActiveFocusOverrideToUpdates(channelUpdates);

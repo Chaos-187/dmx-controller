@@ -289,6 +289,39 @@ function hasShutterStrobeChannel(ch) {
   return ch.type === 'strobe' && Array.isArray(ch.ranges) && ch.ranges.some(r => r.type === 'shutter_open');
 }
 
+function channelHasStrobeSubRange(ch) {
+  return Array.isArray(ch.ranges) && ch.ranges.some((r) => r.type === 'strobe');
+}
+
+function fixtureHasHardwareStrobeRange(channels) {
+  return (channels || []).some((ch) => channelHasStrobeSubRange(ch));
+}
+
+function dmxValueInRangeType(ch, val, type) {
+  if (val == null || !ch?.ranges) return false;
+  const v = Math.round(val);
+  return ch.ranges.some((r) => r.type === type && v >= r.min && v <= r.max);
+}
+
+function mapLogicalToSubRange(logical0to255, ch, rangeType) {
+  const range = ch.ranges?.find((r) => r.type === rangeType);
+  if (!range) return Math.round(logical0to255);
+  const v = Math.max(0, Math.min(255, Math.round(logical0to255)));
+  return Math.round(range.min + (v / 255) * (range.max - range.min));
+}
+
+/** DMX in the manual / DMX-control band (not fixture-internal programs). */
+function getManualControlDmxForChannel(ch) {
+  if (!ch?.ranges?.length) return ch.default_value ?? 0;
+  const labeled = ch.ranges.find(
+    (r) => r.type === 'other' && /\b(dmx|manual|standard|no function)\b/i.test(r.label || ''),
+  );
+  if (labeled) return Math.round((labeled.min + labeled.max) / 2);
+  const other = ch.ranges.find((r) => r.type === 'other');
+  if (other) return Math.round((other.min + other.max) / 2);
+  return ch.default_value ?? 0;
+}
+
 /** Pan/tilt movement speed (MAC 250 Krypton ch.13 — not ch.14 fixture/effect speed). */
 function findMoverSpeedChannel(channels) {
   if (!channels?.length) return null;
@@ -423,7 +456,8 @@ function fixtureHasLightOutputInUpdates(channelUpdates, fixMap) {
 /** Shutter/strobe channel used for beam on/off (e.g. MAC Krypton CH1). */
 function findFixtureShutterChannel(channels) {
   const withRanges = channels.find(hasShutterStrobeChannel)
-    || channels.find(ch => ch.type === 'strobe' && /\bshutter\b/i.test(ch.name || ''));
+    || channels.find((ch) => ch.type === 'strobe' && /\bshutter\b/i.test(ch.name || ''))
+    || channels.find((ch) => (ch.type === 'dimmer' || ch.type === 'strobe') && channelHasStrobeSubRange(ch));
   if (withRanges) return withRanges;
   const isSpot = channels.some(c => c.type === 'color_wheel') && channels.some(c => c.type === 'dimmer');
   if (!isSpot) return null;
@@ -450,6 +484,14 @@ function moverAbsoluteAxisDmx(channelType, axis, coarseVal, channelCtx) {
 
 function shutterOpenDmxForChannel(ch) {
   let val = getShutterOpenDmxValue(ch);
+  if (val <= 0 && channelHasStrobeSubRange(ch)) {
+    const openBand = ch.ranges.find((r) => r.type === 'other' && r.min >= 200);
+    if (openBand) val = Math.round((openBand.min + openBand.max) / 2);
+    else {
+      const dim = ch.ranges.find((r) => r.type === 'dimmer');
+      if (dim) val = Math.round((dim.min + dim.max) / 2);
+    }
+  }
   if (val <= 0) val = 32;
   return val;
 }
@@ -463,10 +505,14 @@ function ensureShutterOpenInUpdates(channelUpdates, fixtures, { activeStrobeFixt
 
     const shutterCh = findFixtureShutterChannel(fixMap.channels);
     if (shutterCh) {
-      const combinedShutterStrobe = hasShutterStrobeChannel(shutterCh);
+      const combinedShutterStrobe = hasShutterStrobeChannel(shutterCh) || channelHasStrobeSubRange(shutterCh);
       const skipForStrobeCue = !combinedShutterStrobe && activeStrobeFixtureIds.has(fixMap.id);
       const addr = shutterCh.dmx_address;
-      const mayWrite = combinedShutterStrobe || channelUpdates[u][addr] === undefined;
+      const cur = channelUpdates[u][addr];
+      const inStrobeBand = cur !== undefined && dmxValueInRangeType(shutterCh, cur, 'strobe');
+      const mayWrite = combinedShutterStrobe
+        ? (!inStrobeBand || cur === undefined)
+        : channelUpdates[u][addr] === undefined;
       if (!skipForStrobeCue && mayWrite) {
         let val = shutterOpenDmxForChannel(shutterCh);
         if (applyInvertFn) val = applyInvertFn(val, shutterCh);
@@ -474,11 +520,66 @@ function ensureShutterOpenInUpdates(channelUpdates, fixtures, { activeStrobeFixt
       }
     }
 
-    const dimmerCh = fixMap.channels.find(ch => ch.type === 'dimmer');
+    const dimmerCh = fixMap.channels.find(
+      (ch) => ch.type === 'dimmer' && (!shutterCh || ch.dmx_address !== shutterCh.dmx_address),
+    );
     if (dimmerCh && channelUpdates[u][dimmerCh.dmx_address] === undefined) {
-      let val = 255;
+      let val = mapLogicalToSubRange(255, dimmerCh, 'dimmer');
       if (applyInvertFn) val = applyInvertFn(val, dimmerCh);
       channelUpdates[u][dimmerCh.dmx_address] = val;
+    }
+  }
+}
+
+/**
+ * When the hub drives RGB/dimmer, pin macro/program channels to manual DMX mode
+ * and keep combined dimmer/strobe channels out of the strobe sub-range.
+ */
+function ensureManualProgramChannelsForRgbOutput(channelUpdates, fixtures, {
+  applyInvertFn = null,
+  activeStrobeFixtureIds = new Set(),
+} = {}) {
+  for (const fixMap of fixtures) {
+    if (!fixtureHasLightOutputInUpdates(channelUpdates, fixMap)) continue;
+    const fid = fixMap.id;
+    const strobeActive = activeStrobeFixtureIds.has(fid);
+    const u = fixMap.universe;
+    if (!channelUpdates[u]) channelUpdates[u] = {};
+
+    for (const ch of fixMap.channels) {
+      const addr = ch.dmx_address;
+
+      if (ch.type === 'macro') {
+        const cur = channelUpdates[u][addr];
+        if (cur === undefined || dmxValueInRangeType(ch, cur, 'macro')) {
+          let val = getManualControlDmxForChannel(ch);
+          if (applyInvertFn) val = applyInvertFn(val, ch);
+          channelUpdates[u][addr] = val;
+        }
+      }
+
+      if (ch.type === 'color_wheel') {
+        const cur = channelUpdates[u][addr];
+        if (cur === undefined || dmxValueInRangeType(ch, cur, 'macro')) {
+          let val = mapLogicalToSubRange(128, ch, 'color_wheel');
+          if (!ch.ranges?.some((r) => r.type === 'color_wheel')) {
+            val = getManualControlDmxForChannel(ch);
+          }
+          if (applyInvertFn) val = applyInvertFn(val, ch);
+          channelUpdates[u][addr] = val;
+        }
+      }
+
+      if (!strobeActive && ch.type === 'dimmer' && channelHasStrobeSubRange(ch)) {
+        const cur = channelUpdates[u][addr];
+        if (cur === undefined || dmxValueInRangeType(ch, cur, 'strobe')) {
+          let val = mapLogicalToSubRange(255, ch, 'dimmer');
+          const openBand = ch.ranges.find((r) => r.type === 'other' && r.min >= 200);
+          if (openBand) val = Math.round((openBand.min + openBand.max) / 2);
+          if (applyInvertFn) val = applyInvertFn(val, ch);
+          channelUpdates[u][addr] = val;
+        }
+      }
     }
   }
 }
@@ -768,6 +869,10 @@ function computeEffectValue(effect, channelType, progress, baseValues, params, c
     case 'strobe': {
       // Strobe only color/white channels; pass dimmer through unchanged
       if (channelType === 'dimmer') return baseValues[channelType] ?? 255;
+      if (params.no_strobes) return baseValues[channelType] !== undefined ? baseValues[channelType] : 255;
+      if (channelCtx._fixtureHasHwStrobe) {
+        return baseValues[channelType] !== undefined ? baseValues[channelType] : 255;
+      }
       const hz = params.frequency || data.frequency || 10;
       const period = 1 / hz;
       const phase = (progress % period) / period;
@@ -2012,6 +2117,10 @@ module.exports = {
   getShutterOffDmxValue,
   mapShutterStrobeValue,
   ensureShutterOpenInUpdates,
+  ensureManualProgramChannelsForRgbOutput,
+  channelHasStrobeSubRange,
+  fixtureHasHardwareStrobeRange,
+  getManualControlDmxForChannel,
   findFixtureShutterChannel,
   shutterOpenDmxForChannel,
   moverAbsoluteAxisDmx,

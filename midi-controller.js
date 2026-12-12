@@ -36,7 +36,7 @@ try {
 
 const {
   mapShutterStrobeValue, hasShutterStrobeChannel, getShutterOpenDmxValue, mirrorMotorDmx,
-  findFixtureShutterChannel, shutterOpenDmxForChannel,
+  findFixtureShutterChannel, shutterOpenDmxForChannel, getManualControlDmxForChannel,
 } = require('./effects-engine');
 const {
   resolveGoboDmxFromPayload,
@@ -1060,11 +1060,11 @@ function sendColorToDmx(red, green, blue, white, group_id, activate, onlyFixture
           channelUpdates[u].push({ ch: dimCh.dmx_address, val: dVal });
         }
       }
-      if (fix.category === 'mirror_ball') {
-        for (const ch of fix.channels) {
-          if (ch.type === 'macro') {
-            channelUpdates[u].push({ ch: ch.dmx_address, val: 0 });
-          }
+      for (const ch of fix.channels) {
+        if (ch.type === 'macro') {
+          let mVal = getManualControlDmxForChannel(ch);
+          if (typeof applyInvert === 'function') mVal = applyInvert(mVal, ch);
+          channelUpdates[u].push({ ch: ch.dmx_address, val: mVal });
         }
       }
     }
