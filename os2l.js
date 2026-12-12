@@ -38,6 +38,8 @@ let applyTouchDimmerChain;
 let applyInvert;
 let isAnySequencePlaying;
 let setBlackoutHold;
+/** Shared hub strobe (hardware + software paths, per-group/fixture speeds). */
+let applyStrobeActivate;
 
 // Message handler callback (provided by server.js for trigger processing)
 let onMessage;
@@ -87,6 +89,7 @@ function init(deps) {
   applyInvert = deps.applyInvert;
   isAnySequencePlaying = deps.isAnySequencePlaying || (() => false);
   setBlackoutHold = deps.setBlackoutHold || null;
+  applyStrobeActivate = deps.applyStrobeActivate || null;
   onMessage = deps.onMessage;
   onButton = deps.onButton || null;
 }
@@ -515,34 +518,37 @@ function executeMapAction(map, activate) {
     }
 
     case 'strobe': {
-      const strobeSpeed = parseInt(db.getConfig('strobe_speed') || '200', 10);
-      const channelMap = db.getFixtureChannelMap();
-      const channelUpdates = {};
-      const strobeFixtureIds = [];
-
-      for (const fix of channelMap) {
-        const u = fix.universe;
-        if (!channelUpdates[u]) channelUpdates[u] = [];
-        let fixAffected = false;
-        for (const ch of fix.channels) {
-          const hasStrobeRange = ch.ranges && ch.ranges.some(r => r.type === 'strobe' || r.type === 'shutter_open');
-          if (ch.type === 'strobe' || hasStrobeRange) {
-            const mapped = mapShutterStrobeValue(activate ? strobeSpeed : 0, ch);
-            channelUpdates[u].push({ ch: ch.dmx_address, val: mapped });
-            fixAffected = true;
+      const scope = {};
+      if (actionData.group_id != null && actionData.group_id !== '') scope.group_id = +actionData.group_id;
+      if (applyStrobeActivate) {
+        applyStrobeActivate(activate, scope);
+      } else {
+        const strobeSpeed = parseInt(db.getConfig('strobe_speed') || '200', 10);
+        const channelMap = db.getFixtureChannelMap();
+        const channelUpdates = {};
+        const strobeFixtureIds = [];
+        for (const fix of channelMap) {
+          const u = fix.universe;
+          if (!channelUpdates[u]) channelUpdates[u] = [];
+          let fixAffected = false;
+          for (const ch of fix.channels) {
+            const hasStrobeRange = ch.ranges && ch.ranges.some(r => r.type === 'strobe' || r.type === 'shutter_open');
+            if (ch.type === 'strobe' || hasStrobeRange) {
+              const mapped = mapShutterStrobeValue(activate ? strobeSpeed : 0, ch);
+              channelUpdates[u].push({ ch: ch.dmx_address, val: mapped });
+              fixAffected = true;
+            }
+          }
+          if (fixAffected) strobeFixtureIds.push(fix.id);
+        }
+        if (dmxOutputEnabled) {
+          for (const [u, channels] of Object.entries(channelUpdates)) {
+            artnetServer.setChannels(+u, channels);
+            dmxUsbServer.setChannels(+u, channels);
           }
         }
-        if (fixAffected) strobeFixtureIds.push(fix.id);
+        setOs2lOverride(strobeFixtureIds, activate);
       }
-
-      if (dmxOutputEnabled) {
-        for (const [u, channels] of Object.entries(channelUpdates)) {
-          artnetServer.setChannels(+u, channels);
-          dmxUsbServer.setChannels(+u, channels);
-        }
-      }
-      // Override strobe-affected fixtures so sequence doesn't fight
-      setOs2lOverride(strobeFixtureIds, activate);
       broadcast({ type: 'os2l_action', action: 'strobe', map: map.name, active: activate });
       break;
     }

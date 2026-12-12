@@ -348,6 +348,8 @@ document.addEventListener('keydown', (e) => {
 // ═══════════════════════════════════════════════════════════════
 let qaChannelMap = [];
 let strobeDefaultSpeed = 200;
+let strobeOverrideState = { groups: {}, fixtures: {} };
+let strobeFixtureRows = [];
 
 function getFilteredChannelMap() { return qaChannelMap; }
 
@@ -382,20 +384,12 @@ function getStrobeTargets(value) {
   return targets;
 }
 
-function sendStrobeValue(value) {
-  const targets = getStrobeTargets(value);
-  const byUniverse = {};
-  for (const t of targets) {
-    if (!byUniverse[t.universe]) byUniverse[t.universe] = [];
-    byUniverse[t.universe].push({ ch: t.address, val: t.val });
-  }
-  for (const [u, channels] of Object.entries(byUniverse)) {
-    fetch('/api/dmx/channels', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ universe: +u, channels }),
-    });
-  }
+async function sendStrobeValue(value) {
+  await fetch('/api/strobe/apply', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ activate: value !== 0 }),
+  });
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -3939,13 +3933,64 @@ document.getElementById('btnResendSubs').addEventListener('click', async () => {
 // ═══════════════════════════════════════════════════════════════
 //  Lighting Config
 // ═══════════════════════════════════════════════════════════════
+function escapeHtml(s) {
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+}
+
+function renderStrobeGroupOverrides(groups, globalSpeed) {
+  const host = document.getElementById('cfgStrobeGroupOverrides');
+  if (!host) return;
+  if (!groups.length) {
+    host.innerHTML = '<p class="config-desc">No groups defined yet.</p>';
+    return;
+  }
+  host.innerHTML = groups.map((g) => {
+    const cur = strobeOverrideState.groups[g.id];
+    const val = cur == null ? '' : cur;
+    return `<div class="config-row" data-strobe-group-id="${g.id}">
+      <label style="min-width:140px">${escapeHtml(g.name)}</label>
+      <input type="number" class="cfg-strobe-group-input" min="0" max="255" placeholder="${globalSpeed}" value="${val}" style="width:80px">
+      <span class="config-desc" style="font-size:11px">blank = global</span>
+    </div>`;
+  }).join('');
+}
+
+function renderStrobeFixtureOverrides(filterText) {
+  const host = document.getElementById('cfgStrobeFixtureOverrides');
+  if (!host) return;
+  const q = (filterText || '').trim().toLowerCase();
+  const list = strobeFixtureRows.filter((f) => !q || String(f.name || '').toLowerCase().includes(q) || String(f.id).includes(q));
+  if (!list.length) {
+    host.innerHTML = '<p class="config-desc">No matching fixtures.</p>';
+    return;
+  }
+  host.innerHTML = list.map((f) => {
+    const cur = strobeOverrideState.fixtures[f.id];
+    const val = cur == null ? '' : cur;
+    return `<div class="config-row" data-strobe-fixture-id="${f.id}">
+      <label style="min-width:180px" title="ID ${f.id}">${escapeHtml(f.name || `Fixture ${f.id}`)}</label>
+      <input type="number" class="cfg-strobe-fixture-input" min="0" max="255" placeholder="inherit" value="${val}" style="width:80px">
+    </div>`;
+  }).join('');
+}
+
 async function loadLightingConfig() {
   const config = await fetch('/api/config').then(r => r.json());
   const speed = parseInt(config.strobe_speed || '200', 10);
   document.getElementById('cfgStrobeSpeed').value = speed;
   document.getElementById('cfgStrobeSpeedVal').textContent = speed;
   try {
-    const map = await fetch('/api/fixture-channel-map').then(r => r.json());
+    const [map, groups, overrides] = await Promise.all([
+      fetch('/api/fixture-channel-map').then(r => r.json()),
+      fetch('/api/groups').then(r => r.json()),
+      fetch('/api/strobe-overrides').then(r => r.json()),
+    ]);
+    qaChannelMap = map;
+    strobeOverrideState = {
+      groups: { ...(overrides.groups || {}) },
+      fixtures: { ...(overrides.fixtures || {}) },
+    };
+    strobeFixtureRows = map.map((f) => ({ id: f.id, name: f.name })).sort((a, b) => String(a.name).localeCompare(String(b.name)));
     let dedicated = 0, rangeMapped = 0;
     for (const fix of map) {
       for (const ch of fix.channels) {
@@ -3959,6 +4004,9 @@ async function loadLightingConfig() {
     document.getElementById('cfgStrobeChannelCount').textContent = parts.length
       ? parts.join(', ') + ' strobe channel(s)'
       : 'No strobe channels found \u2014 add fixtures with strobe channels or strobe ranges';
+    renderStrobeGroupOverrides(groups, overrides.global ?? speed);
+    const filt = document.getElementById('cfgStrobeFixtureFilter');
+    renderStrobeFixtureOverrides(filt ? filt.value : '');
   } catch {
     document.getElementById('cfgStrobeChannelCount').textContent = '\u2014';
   }
@@ -3981,6 +4029,55 @@ document.getElementById('cfgStrobeTest').addEventListener('click', () => {
 
 document.getElementById('cfgStrobeOff').addEventListener('click', () => {
   sendStrobeValue(0);
+});
+
+document.getElementById('cfgStrobeGroupSave')?.addEventListener('click', async () => {
+  const groups = {};
+  document.querySelectorAll('[data-strobe-group-id]').forEach((row) => {
+    const gid = row.getAttribute('data-strobe-group-id');
+    const inp = row.querySelector('.cfg-strobe-group-input');
+    if (!gid || !inp) return;
+    const raw = String(inp.value).trim();
+    groups[gid] = raw === '' ? null : Math.max(0, Math.min(255, +raw));
+  });
+  const res = await fetch('/api/strobe-overrides', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ groups }),
+  });
+  const data = await res.json();
+  if (data.groups) strobeOverrideState.groups = { ...data.groups };
+});
+
+function syncVisibleStrobeFixtureInputs() {
+  document.querySelectorAll('[data-strobe-fixture-id]').forEach((row) => {
+    const fid = row.getAttribute('data-strobe-fixture-id');
+    const inp = row.querySelector('.cfg-strobe-fixture-input');
+    if (!fid || !inp) return;
+    const raw = String(inp.value).trim();
+    if (raw === '') delete strobeOverrideState.fixtures[fid];
+    else strobeOverrideState.fixtures[fid] = Math.max(0, Math.min(255, +raw));
+  });
+}
+
+document.getElementById('cfgStrobeFixtureSave')?.addEventListener('click', async () => {
+  syncVisibleStrobeFixtureInputs();
+  const fixtures = {};
+  for (const f of strobeFixtureRows) {
+    const v = strobeOverrideState.fixtures[f.id];
+    fixtures[f.id] = v == null ? null : v;
+  }
+  const res = await fetch('/api/strobe-overrides', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fixtures }),
+  });
+  const data = await res.json();
+  if (data.fixtures) strobeOverrideState.fixtures = { ...data.fixtures };
+});
+
+document.getElementById('cfgStrobeFixtureFilter')?.addEventListener('input', (e) => {
+  renderStrobeFixtureOverrides(e.target.value);
 });
 
 // ═══════════════════════════════════════════════════════════════

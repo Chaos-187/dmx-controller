@@ -779,7 +779,7 @@
         <p class="config-desc">Configure default values for lighting effects. These are used by Quick Actions and OS2L commands.</p>
         <div class="config-card">
           <h4>Strobe</h4>
-          <p class="config-desc" style="margin-bottom:10px">Set the default strobe speed sent to all strobe channels when triggered via OS2L or Quick Actions.</p>
+          <p class="config-desc" style="margin-bottom:10px">Global default strobe speed (0–255). Per-group and per-fixture overrides below take precedence (fixture → group → global). RGB fixtures without a strobe channel use a software strobe at the resolved speed.</p>
           <div class="config-row">
             <label>Strobe Speed</label>
             <div style="display:flex;align-items:center;gap:10px;flex:1">
@@ -796,6 +796,19 @@
             <button class="btn btn-secondary btn-sm" id="cfgStrobeTest">Test Strobe</button>
             <button class="btn btn-secondary btn-sm" id="cfgStrobeOff">Strobe Off</button>
           </div>
+        </div>
+        <div class="config-card" style="margin-top:16px">
+          <h4>Group strobe overrides</h4>
+          <p class="config-desc" style="margin-bottom:10px">Leave blank to use the global speed. If a fixture is in multiple groups with overrides, the slowest (lowest) speed wins.</p>
+          <div id="cfgStrobeGroupOverrides" class="strobe-override-list"></div>
+          <button type="button" class="btn btn-primary btn-sm" id="cfgStrobeGroupSave" style="margin-top:10px">Save group overrides</button>
+        </div>
+        <div class="config-card" style="margin-top:16px">
+          <h4>Fixture strobe overrides</h4>
+          <p class="config-desc" style="margin-bottom:10px">Override speed for individual fixtures (beats group + global).</p>
+          <input type="search" id="cfgStrobeFixtureFilter" class="form-control" placeholder="Filter fixtures…" style="max-width:320px;margin-bottom:10px">
+          <div id="cfgStrobeFixtureOverrides" class="strobe-override-list" style="max-height:320px;overflow:auto"></div>
+          <button type="button" class="btn btn-primary btn-sm" id="cfgStrobeFixtureSave" style="margin-top:10px">Save fixture overrides</button>
         </div>
       </div>
     </div>

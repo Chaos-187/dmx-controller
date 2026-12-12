@@ -44,6 +44,7 @@ const {
   prismDmxForGoboApply,
   fixtureMatchesGoboTarget,
 } = require('./lib/gobo-control');
+const { runStrobeForRig } = require('./lib/strobe-output');
 
 // ─── APC Mini mk2 LED Color Constants (Velocity Palette) ────────────────────
 // The mk2 pad LEDs use velocity 0-127 as an index into a fixed color palette.
@@ -221,9 +222,8 @@ const midiRunningEffects = {};
 // { red, green, blue, white, group_id } — allows re-applying when master dimmer changes
 let activeColorOverride = null;
 
-// Software strobe for RGB fixtures without a hardware strobe channel
-let softwareStrobeTimer = null;
-let softwareStrobeFixtureIds = [];
+// Software strobe for RGB fixtures without a hardware strobe channel (one timer per speed bucket)
+const softwareStrobeBuckets = new Map();
 
 const SOFTWARE_STROBE_COLOR_TYPES = new Set(['red', 'green', 'blue', 'white', 'amber', 'uv']);
 
@@ -254,13 +254,14 @@ function strobeColorForFixture(fix) {
   return { red: 255, green: 255, blue: 255, white: 255 };
 }
 
-function sendSoftwareStrobeFrame(onPhase) {
+function sendSoftwareStrobeFrame(onPhase, fixtureIds) {
   if (touchOverrides.fullOnHold) return;
   const channelMap = getFixtureChannelMapCached();
   const channelUpdates = {};
+  const idSet = new Set(fixtureIds);
 
   for (const fix of channelMap) {
-    if (!softwareStrobeFixtureIds.includes(fix.id)) continue;
+    if (!idSet.has(fix.id)) continue;
     const color = strobeColorForFixture(fix);
     if (!color) continue;
     const u = fix.universe;
@@ -288,43 +289,75 @@ function sendSoftwareStrobeFrame(onPhase) {
 }
 
 function stopSoftwareStrobe(restoreColor) {
-  if (softwareStrobeTimer) {
-    clearInterval(softwareStrobeTimer);
-    softwareStrobeTimer = null;
+  const allIds = [];
+  for (const bucket of softwareStrobeBuckets.values()) {
+    if (bucket.timer) clearInterval(bucket.timer);
+    allIds.push(...bucket.fixtureIds);
   }
-  const ids = [...softwareStrobeFixtureIds];
-  if (ids.length) setOverride(ids, false);
-  softwareStrobeFixtureIds = [];
+  softwareStrobeBuckets.clear();
+  if (allIds.length) setOverride(allIds, false);
 
-  if (!getDmxOutputEnabled() || !ids.length) return;
+  if (!getDmxOutputEnabled() || !allIds.length) return;
   const ov = activeColorOverride || touchOverrides.activeColorOverride;
   if (restoreColor && ov) {
     sendColorToDmx(ov.red || 0, ov.green || 0, ov.blue || 0, ov.white || 0, ov.group_id, true);
     return;
   }
-  // Turn off — temporarily restore ids for one final frame
-  softwareStrobeFixtureIds = ids;
-  sendSoftwareStrobeFrame(false);
-  softwareStrobeFixtureIds = [];
+  sendSoftwareStrobeFrame(false, allIds);
 }
 
-function startSoftwareStrobe(strobeSpeed, fixtureIds) {
-  stopSoftwareStrobe(false);
+function startSoftwareStrobeTimer(strobeSpeed, fixtureIds) {
   if (!fixtureIds.length) return;
+  const speedKey = Math.max(0, Math.min(255, Math.round(strobeSpeed)));
+  if (softwareStrobeBuckets.has(speedKey)) {
+    const prev = softwareStrobeBuckets.get(speedKey);
+    if (prev.timer) clearInterval(prev.timer);
+    setOverride(prev.fixtureIds, false);
+  }
 
-  softwareStrobeFixtureIds = fixtureIds;
   setOverride(fixtureIds, true);
 
-  const hz = Math.max(2, (strobeSpeed / 255) * 15 + 2);
+  const hz = Math.max(2, (speedKey / 255) * 15 + 2);
   const halfPeriodMs = Math.max(30, Math.round(500 / hz));
   let onPhase = true;
-  sendSoftwareStrobeFrame(true);
-  softwareStrobeTimer = setInterval(() => {
+  sendSoftwareStrobeFrame(true, fixtureIds);
+  const timer = setInterval(() => {
     onPhase = !onPhase;
-    sendSoftwareStrobeFrame(onPhase);
+    sendSoftwareStrobeFrame(onPhase, fixtureIds);
   }, halfPeriodMs);
+  softwareStrobeBuckets.set(speedKey, { timer, fixtureIds: [...fixtureIds], halfPeriodMs });
+  console.log(`[MIDI] Software strobe on ${fixtureIds.length} fixture(s) at ~${hz.toFixed(1)} Hz (speed ${speedKey})`);
+}
 
-  console.log(`[MIDI] Software strobe on ${fixtureIds.length} fixture(s) at ~${hz.toFixed(1)} Hz`);
+function startSoftwareStrobeBuckets(buckets) {
+  stopSoftwareStrobe(false);
+  for (const [speed, ids] of buckets.entries()) {
+    startSoftwareStrobeTimer(speed, ids);
+  }
+}
+
+function buildStrobeDeps() {
+  return {
+    db,
+    touchOverrides,
+    getFixtureChannelMapCached,
+    mapShutterStrobeValue,
+    getDmxOutputEnabled,
+    artnetServer,
+    dmxUsbServer: dmxUsbServer,
+    fixtureHasHardwareStrobe,
+    fixtureSupportsSoftwareStrobe,
+    strobeColorForFixture,
+    startSoftwareStrobeBuckets,
+    stopSoftwareStrobe,
+    onHardwareStrobeFixtures: (strobeFixtureIds, activate) => {
+      setOverride(strobeFixtureIds, activate);
+    },
+  };
+}
+
+function applyStrobeActivate(activate, scope = {}) {
+  return runStrobeForRig(activate, buildStrobeDeps(), scope);
 }
 
 // ─── Initialise ─────────────────────────────────────────────────────────────
@@ -1332,44 +1365,12 @@ function executeMidiAction(mapping, isOn) {
       break;
 
     case 'strobe': {
-      const strobeSpeed = parseInt(db.getConfig('strobe_speed') || '200', 10);
-      const channelMap = getFixtureChannelMapCached();
-      const channelUpdates = {};
-      const strobeFixtureIds = [];
-      const softwareStrobeIds = [];
-
-      for (const fix of channelMap) {
-        const u = fix.universe;
-        if (!channelUpdates[u]) channelUpdates[u] = [];
-        let fixAffected = false;
-        for (const ch of fix.channels) {
-          const hasStrobeRange = ch.ranges && ch.ranges.some(r => r.type === 'strobe' || r.type === 'shutter_open');
-          if (ch.type === 'strobe' || hasStrobeRange) {
-            const mapped = mapShutterStrobeValue(activate ? strobeSpeed : 0, ch);
-            channelUpdates[u].push({ ch: ch.dmx_address, val: mapped });
-            fixAffected = true;
-          }
-        }
-        if (fixAffected) {
-          strobeFixtureIds.push(fix.id);
-        } else if (activate && fixtureSupportsSoftwareStrobe(fix) && strobeColorForFixture(fix)) {
-          softwareStrobeIds.push(fix.id);
-        }
-      }
-
-      if (activate) {
-        if (softwareStrobeIds.length) startSoftwareStrobe(strobeSpeed, softwareStrobeIds);
-      } else {
-        stopSoftwareStrobe(true);
-      }
-
-      if (dmxOutputEnabled) {
-        for (const [u, channels] of Object.entries(channelUpdates)) {
-          artnetServer.setChannels(+u, channels);
-          dmxUsbServer.setChannels(+u, channels);
-        }
-      }
-      setOverride(strobeFixtureIds, activate);
+      let scope = {};
+      try {
+        const ad = typeof mapping.action_data === 'string' ? JSON.parse(mapping.action_data || '{}') : (mapping.action_data || {});
+        if (ad.group_id != null && ad.group_id !== '') scope = { group_id: +ad.group_id };
+      } catch { /* ignore */ }
+      applyStrobeActivate(activate, scope);
       broadcast({ type: 'midi_action', action: 'strobe', mapping: mapping.name, active: activate });
       break;
     }
@@ -2589,6 +2590,7 @@ module.exports = {
   reconnect,
   registerRoutes,
   triggerAction,
+  applyStrobeActivate,
   clearCompanionColorOverride,
   reapplyActiveColorOverrideToDmx,
   clearMidiRunningEffects,

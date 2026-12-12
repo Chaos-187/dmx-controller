@@ -2980,6 +2980,10 @@ const touchOverrides = {
   effectSpeed: 1.0,              // master effect speed multiplier (0.1 – 3.0)
   /** Per-group submaster 0–255 (MIDI/touch). Missing key = full (255). Multiplied on dimmer channels during playback. */
   groupDimmers: {},
+  /** Per-group strobe speed 0–255; missing = use global strobe_speed. */
+  strobeGroupSpeeds: {},
+  /** fixtureId → speed 0–255; wins over group + global. */
+  strobeFixtureOverrides: {},
   os2lOverrideFixtures: new Set(), // fixture IDs currently controlled by an OS2L button action
   colorOverrideFixtures: new Set(),    // fixture IDs with color overridden from touch UI
   movementOverrideFixtures: new Set(), // fixture IDs with pan/tilt overridden from touch UI
@@ -3006,6 +3010,8 @@ const touchOverrides = {
 
 const TOUCH_GROUP_DIMMERS_CONFIG_KEY = 'touch_group_dimmers';
 const TOUCH_FOCUS_OVERRIDES_CONFIG_KEY = 'touch_focus_overrides';
+const STROBE_GROUP_SPEEDS_CONFIG_KEY = 'strobe_group_speeds';
+const STROBE_FIXTURE_OVERRIDES_CONFIG_KEY = 'strobe_fixture_overrides';
 
 function loadTouchFocusOverrides() {
   try {
@@ -3063,6 +3069,66 @@ function persistTouchGroupDimmers() {
     db.setConfig(TOUCH_GROUP_DIMMERS_CONFIG_KEY, JSON.stringify(out));
   } catch (e) {
     console.warn('[TOUCH] Could not persist group dimmers:', e.message);
+  }
+}
+
+function loadStrobeSpeedOverrides() {
+  try {
+    const rawG = db.getConfig(STROBE_GROUP_SPEEDS_CONFIG_KEY);
+    if (rawG) {
+      const obj = JSON.parse(rawG);
+      if (obj && typeof obj === 'object') {
+        for (const [k, v] of Object.entries(obj)) {
+          const groupId = +k;
+          if (!groupId) continue;
+          touchOverrides.strobeGroupSpeeds[groupId] = Math.max(0, Math.min(255, Math.round(+v || 0)));
+        }
+      }
+    }
+    const rawF = db.getConfig(STROBE_FIXTURE_OVERRIDES_CONFIG_KEY);
+    if (rawF) {
+      const obj = JSON.parse(rawF);
+      if (obj && typeof obj === 'object') {
+        for (const [k, v] of Object.entries(obj)) {
+          const fid = normalizeFixtureId(k);
+          if (!fid) continue;
+          touchOverrides.strobeFixtureOverrides[fid] = Math.max(0, Math.min(255, Math.round(+v || 0)));
+        }
+      }
+    }
+    const ng = Object.keys(touchOverrides.strobeGroupSpeeds).length;
+    const nf = Object.keys(touchOverrides.strobeFixtureOverrides).length;
+    if (ng || nf) console.log(`[STROBE] Loaded ${ng} group + ${nf} fixture speed override(s)`);
+  } catch (e) {
+    console.warn('[STROBE] Could not load strobe speed overrides:', e.message);
+  }
+}
+
+function persistStrobeGroupSpeeds() {
+  try {
+    const out = {};
+    for (const [k, v] of Object.entries(touchOverrides.strobeGroupSpeeds)) {
+      const groupId = +k;
+      if (!groupId) continue;
+      out[String(groupId)] = Math.max(0, Math.min(255, Math.round(+v || 0)));
+    }
+    db.setConfig(STROBE_GROUP_SPEEDS_CONFIG_KEY, JSON.stringify(out));
+  } catch (e) {
+    console.warn('[STROBE] Could not persist group strobe speeds:', e.message);
+  }
+}
+
+function persistStrobeFixtureOverrides() {
+  try {
+    const out = {};
+    for (const [k, v] of Object.entries(touchOverrides.strobeFixtureOverrides)) {
+      const fid = normalizeFixtureId(k);
+      if (!fid) continue;
+      out[String(fid)] = Math.max(0, Math.min(255, Math.round(+v || 0)));
+    }
+    db.setConfig(STROBE_FIXTURE_OVERRIDES_CONFIG_KEY, JSON.stringify(out));
+  } catch (e) {
+    console.warn('[STROBE] Could not persist fixture strobe overrides:', e.message);
   }
 }
 
@@ -3300,6 +3366,8 @@ app.get('/api/touch/state', (req, res) => {
     goboOverrideByFixture: Object.fromEntries(touchOverrides.goboOverrideByFixture),
     focusOverrideByFixture: Object.fromEntries(touchOverrides.focusOverrideByFixture),
     groupDimmers: { ...touchOverrides.groupDimmers },
+    strobeGroupSpeeds: { ...touchOverrides.strobeGroupSpeeds },
+    strobeFixtureOverrides: { ...touchOverrides.strobeFixtureOverrides },
     seqNoMirrorSpin: _cachedMixerConfig.seqNoMirrorSpin,
   });
 });
@@ -3360,6 +3428,58 @@ app.post('/api/touch/group-dimmer', (req, res) => {
   broadcast({ type: 'groupDimmer', group_id: groupId, value: val });
   persistTouchGroupDimmers();
   res.json({ ok: true, groupId, value: val });
+});
+
+app.get('/api/strobe-overrides', (req, res) => {
+  const globalSpeed = Math.max(0, Math.min(255, Math.round(+db.getConfig('strobe_speed') || 200)));
+  res.json({
+    global: globalSpeed,
+    groups: { ...touchOverrides.strobeGroupSpeeds },
+    fixtures: { ...touchOverrides.strobeFixtureOverrides },
+  });
+});
+
+app.post('/api/strobe-overrides', (req, res) => {
+  const { groups, fixtures } = req.body || {};
+  if (groups && typeof groups === 'object') {
+    for (const [k, v] of Object.entries(groups)) {
+      const groupId = +k;
+      if (!groupId) continue;
+      if (v == null || v === '') delete touchOverrides.strobeGroupSpeeds[groupId];
+      else touchOverrides.strobeGroupSpeeds[groupId] = Math.max(0, Math.min(255, Math.round(+v)));
+    }
+    persistStrobeGroupSpeeds();
+  }
+  if (fixtures && typeof fixtures === 'object') {
+    for (const [k, v] of Object.entries(fixtures)) {
+      const fid = normalizeFixtureId(k);
+      if (!fid) continue;
+      if (v == null || v === '') delete touchOverrides.strobeFixtureOverrides[fid];
+      else touchOverrides.strobeFixtureOverrides[fid] = Math.max(0, Math.min(255, Math.round(+v)));
+    }
+    persistStrobeFixtureOverrides();
+  }
+  broadcast({
+    type: 'strobeOverrides',
+    groups: { ...touchOverrides.strobeGroupSpeeds },
+    fixtures: { ...touchOverrides.strobeFixtureOverrides },
+  });
+  res.json({
+    ok: true,
+    groups: { ...touchOverrides.strobeGroupSpeeds },
+    fixtures: { ...touchOverrides.strobeFixtureOverrides },
+  });
+});
+
+app.post('/api/strobe/apply', (req, res) => {
+  const activate = !!req.body.activate;
+  const group_id = req.body.group_id != null && req.body.group_id !== '' ? +req.body.group_id : null;
+  try {
+    midiController.applyStrobeActivate(activate, group_id != null && !Number.isNaN(group_id) ? { group_id } : {});
+    res.json({ ok: true, activate });
+  } catch (e) {
+    res.status(500).json({ error: e.message || 'strobe apply failed' });
+  }
 });
 
 app.post('/api/touch/effect-speed', (req, res) => {
@@ -4833,23 +4953,15 @@ app.post('/api/touch-actions/auto-populate', (req, res) => {
   }
 });
 
-// ─── Sequence playback helpers (before /api/sequences/:id router) ───────────
-app.get('/api/sequences/playback-status', (req, res) => {
-  res.json({ anyPlaying: isAnySequencePlaying(), ...getSequenceOutputOwnerSnapshot() });
-});
-
-app.get('/api/sequences/output-owner', (req, res) => {
-  res.json(getSequenceOutputOwnerSnapshot());
-});
-
-app.post('/api/sequences/output-owner', (req, res) => {
-  res.json(applySequenceOutputOwner(req.body || {}));
-});
-
 // ─── Sequences API (extracted to sequence-routes.js) ────────────────────────
 const sequenceGenerator = require('./sequence-generator');
 const sequenceRoutes = require('./sequence-routes');
-sequenceRoutes.init({ db, audioAnalyzer, sequenceGenerator, broadcast, getAnalysisConfig, getAnchorPoints });
+sequenceRoutes.init({
+  db, audioAnalyzer, sequenceGenerator, broadcast, getAnalysisConfig, getAnchorPoints,
+  getSequenceOutputOwnerSnapshot,
+  applySequenceOutputOwner,
+  isAnySequencePlaying,
+});
 app.use(sequenceRoutes.router);
 
 // ─── Satellite Hub API ───────────────────────────────────────────────────────
@@ -8086,6 +8198,7 @@ async function hubStartupAfterListen() {
 
     loadTouchGroupDimmers();
     loadTouchFocusOverrides();
+    loadStrobeSpeedOverrides();
     refreshMixerConfig();
     applyStartupDmxSetting();
 
@@ -8095,30 +8208,6 @@ async function hubStartupAfterListen() {
     installBlackoutDmxGuard(dmxUsbServer);
     installDmxShadowTracking(artnetServer);
     installDmxShadowTracking(dmxUsbServer);
-
-    os2l.init({
-  db,
-  broadcast,
-  state,
-  artnetServer,
-  dmxUsbServer,
-  touchOverrides,
-  runningQaEffects,
-  getDmxOutputEnabled: () => dmxOutputEnabled,
-  getEffectSlot,
-  stopRunningEffect,
-  activateScene,
-  deactivateScene,
-  buildChannelCtx,
-  computeEffectValue,
-  isFixtureCompatibleWithEffect,
-  applyMasterDimmer,
-  applyTouchDimmerChain,
-  applyInvert,
-  isAnySequencePlaying,
-  onMessage: ingestOs2lSubscribed,
-  setBlackoutHold,
-    });
 
     midiController.init({
   db,
@@ -8149,6 +8238,31 @@ async function hubStartupAfterListen() {
   },
   persistTouchGroupDimmers,
   setBlackoutHold,
+    });
+
+    os2l.init({
+  db,
+  broadcast,
+  state,
+  artnetServer,
+  dmxUsbServer,
+  touchOverrides,
+  runningQaEffects,
+  getDmxOutputEnabled: () => dmxOutputEnabled,
+  getEffectSlot,
+  stopRunningEffect,
+  activateScene,
+  deactivateScene,
+  buildChannelCtx,
+  computeEffectValue,
+  isFixtureCompatibleWithEffect,
+  applyMasterDimmer,
+  applyTouchDimmerChain,
+  applyInvert,
+  isAnySequencePlaying,
+  onMessage: ingestOs2lSubscribed,
+  setBlackoutHold,
+  applyStrobeActivate: (activate, scope) => midiController.applyStrobeActivate(activate, scope),
     });
 
     await bootstrapAfterListen();

@@ -9,6 +9,9 @@ const express = require('express');
 const router = express.Router();
 
 let _db, _audioAnalyzer, _sequenceGenerator, _broadcast, _getAnalysisConfig, _getAnchorPoints;
+let _getSequenceOutputOwnerSnapshot;
+let _applySequenceOutputOwner;
+let _isAnySequencePlaying;
 
 /** Yield so DMX playback / OS2L timers can run during long generation. */
 function yieldToEventLoop() {
@@ -25,13 +28,26 @@ function sequenceBroadcastPayload(seq, cueCount) {
  * Initialise the router with shared dependencies from server.js.
  * Call once at startup before mounting.
  */
-function init({ db, audioAnalyzer, sequenceGenerator, broadcast, getAnalysisConfig, getAnchorPoints }) {
+function init({
+  db,
+  audioAnalyzer,
+  sequenceGenerator,
+  broadcast,
+  getAnalysisConfig,
+  getAnchorPoints,
+  getSequenceOutputOwnerSnapshot,
+  applySequenceOutputOwner,
+  isAnySequencePlaying,
+}) {
   _db = db;
   _audioAnalyzer = audioAnalyzer;
   _sequenceGenerator = sequenceGenerator;
   _broadcast = broadcast;
   _getAnalysisConfig = getAnalysisConfig;
   _getAnchorPoints = getAnchorPoints || (() => []);
+  _getSequenceOutputOwnerSnapshot = getSequenceOutputOwnerSnapshot || null;
+  _applySequenceOutputOwner = applySequenceOutputOwner || null;
+  _isAnySequencePlaying = isAnySequencePlaying || (() => false);
 }
 
 /** Re-analyze when missing or older than the current analysis engine version. */
@@ -234,6 +250,30 @@ router.post('/api/db/restore', express.raw({ type: '*/*', limit: '500mb' }), (re
 
 router.get('/api/sequences', (req, res) => {
   res.json(_db.getSequences());
+});
+
+router.get('/api/sequences/playback-status', (req, res) => {
+  if (!_getSequenceOutputOwnerSnapshot) {
+    return res.status(503).json({ error: 'Sequence output owner not available' });
+  }
+  res.json({
+    anyPlaying: _isAnySequencePlaying(),
+    ..._getSequenceOutputOwnerSnapshot(),
+  });
+});
+
+router.get('/api/sequences/output-owner', (req, res) => {
+  if (!_getSequenceOutputOwnerSnapshot) {
+    return res.status(503).json({ error: 'Sequence output owner not available' });
+  }
+  res.json(_getSequenceOutputOwnerSnapshot());
+});
+
+router.post('/api/sequences/output-owner', (req, res) => {
+  if (!_applySequenceOutputOwner) {
+    return res.status(503).json({ error: 'Sequence output owner not available' });
+  }
+  res.json(_applySequenceOutputOwner(req.body || {}));
 });
 
 // Literal path routes MUST come before parameterized :id routes

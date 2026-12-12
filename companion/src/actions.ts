@@ -9,7 +9,7 @@ export type ActionsSchema = {	dmx_output: { options: { mode: string } }
 	release_color: { options: Record<string, never> }
 	toggle_color_mode: { options: Record<string, never> }
 	mirror_spin_block: { options: { mode: string } }
-	strobe: { options: { mode: string } }
+	strobe: { options: { mode: string; group_id: string } }
 	smoke: { options: { mode: string } }
 	fire: { options: { mode: string } }
 	full_on: { options: { mode: string } }
@@ -319,12 +319,21 @@ export function UpdateActions(self: ModuleInstance): void {
 						{ id: 'toggle', label: 'Toggle' },
 					],
 				},
+				{
+					id: 'group_id',
+					type: 'textinput',
+					label: 'Group ID (optional — limit to group)',
+					default: '',
+				},
 			],
 			callback: async (event) => {
 				const mode = String(optionValue(event.options.mode) || 'on')
-				logAction(self, 'strobe', { mode })
+				const groupRaw = String(optionValue(event.options.group_id) ?? '').trim()
+				const data: Record<string, number> = {}
+				if (groupRaw) data.group_id = Number(groupRaw)
+				logAction(self, 'strobe', { mode, group_id: groupRaw })
 				if (!requireClient(self, client, 'strobe')) return
-				await client!.trigger('strobe', {}, mode)
+				await client!.trigger('strobe', data, mode)
 				self.checkAllFeedbacks()
 			},
 		},

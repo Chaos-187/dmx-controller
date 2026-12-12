@@ -349,8 +349,9 @@ export class DmxControllerClient {
 		this.ws.send(JSON.stringify(payload))
 	}
 
-	async fetch<T = unknown>(path: string, init?: RequestInit): Promise<T> {
+	async fetch<T = unknown>(path: string, init?: RequestInit & { silentNotFound?: boolean }): Promise<T> {
 		const method = init?.method || 'GET'
+		const silentNotFound = !!init?.silentNotFound
 		if (method !== 'GET') this.log('debug', `${method} ${path}`)
 		let res: Response
 		try {
@@ -370,7 +371,11 @@ export class DmxControllerClient {
 		if (!res.ok) {
 			const text = await res.text().catch(() => '')
 			const err = `${res.status} ${res.statusText}${text ? `: ${text}` : ''}`
-			this.log('error', `${method} ${path} failed: ${err}`)
+			if (res.status === 404 && silentNotFound) {
+				this.log('debug', `${method} ${path} not on hub (404) — skipped`)
+			} else {
+				this.log('error', `${method} ${path} failed: ${err}`)
+			}
 			if (res.status >= 500 || res.status === 408) this.markUnreachable()
 			throw new Error(err)
 		}
@@ -395,13 +400,10 @@ export class DmxControllerClient {
 
 	private async fetchOptional<T>(path: string, fallback: T): Promise<T> {
 		try {
-			return await this.fetch<T>(path)
+			return await this.fetch<T>(path, { silentNotFound: true })
 		} catch (err) {
 			const msg = (err as Error).message || ''
-			if (msg.includes('404')) {
-				this.log('debug', `Optional ${path} not available on hub — using defaults`)
-				return fallback
-			}
+			if (msg.includes('404')) return fallback
 			throw err
 		}
 	}
