@@ -232,7 +232,7 @@ function registerRoutes(app) {
           download: '/api/companion/config?layout=streamdeck-xl',
         },
       ],
-      pages: ['Home', 'Fixtures', 'Scenes', 'Gobos (+ slot pages)', 'Movers (position presets)', 'Colors', 'Color FX', 'Cell FX', 'Mover FX', 'Rig FX', 'Mirror FX'],
+      pages: ['Home', 'Fixtures', 'Scenes', 'Gobos (+ slot pages)', 'Motion Presets (hold position)', 'Colors', 'Color FX', 'Cell FX', 'Mover FX', 'Rig FX', 'Mirror FX'],
     });
   });
 }

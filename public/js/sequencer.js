@@ -924,7 +924,10 @@ const SEQ = (() => {
   function refreshMoverDropdown() {
     const el = $('propMover');
     el.innerHTML = '<option value="">-- Select --</option>' +
-      moverPresets.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+      moverPresets.map((p) => {
+        const tag = p.exclude_from_sequence ? ' · excluded from auto-seq' : '';
+        return `<option value="${p.id}">${esc(p.name)}${tag}</option>`;
+      }).join('');
   }
 
   // ── Compute Display Fields ────────────────────────────────────

@@ -308,12 +308,12 @@ export function UpdateActions(self: ModuleInstance): void {
 		},
 
 		apply_mover_preset: {
-			name: 'Apply Mover Preset (movement override)',
+			name: 'Apply Motion Preset (hold position)',
 			options: [
 				{
 					id: 'preset_name',
 					type: 'textinput',
-					label: 'Preset name (Config → Movers)',
+					label: 'Preset name (Config → Motion / Movers)',
 					default: '',
 				},
 				{

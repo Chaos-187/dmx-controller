@@ -47,7 +47,7 @@ export type EffectRow = { id: number; name: string; type: string; fixture_target
 export type GroupRow = { id: number; name: string; fixture_ids: number[] }
 export type FixtureRow = { id: number; name: string; category?: string; type_name?: string; channels?: { type: string }[] }
 export type SequenceRow = { id: number; name: string }
-export type MoverPresetRow = { id: number; name: string; icon?: string }
+export type MoverPresetRow = { id: number; name: string; icon?: string; exclude_from_sequence?: boolean }
 
 export type DmxState = {
 	dmxOutput: boolean

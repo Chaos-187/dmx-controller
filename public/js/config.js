@@ -442,6 +442,7 @@ document.querySelectorAll('.seq-tab-btn').forEach(btn => {
     btn.classList.add('active');
     document.getElementById('seqtab-' + btn.dataset.seqtab).classList.add('active');
     if (_seqGenTabs.has(btn.dataset.seqtab)) loadGeneratorConfig();
+    if (btn.dataset.seqtab === 'movement') renderSeqMotionPresetList();
   });
 });
 
@@ -4113,6 +4114,61 @@ function copyMoverActiveToSelected() {
   renderMoverFixtureTabs();
 }
 
+async function setMoverPresetExcludeFromSequence(presetId, exclude) {
+  const res = await fetch(`/api/mover-presets/${presetId}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ exclude_from_sequence: !!exclude }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || res.statusText);
+  }
+  const updated = await res.json();
+  const idx = moverPresets.findIndex((p) => p.id === presetId);
+  if (idx >= 0) moverPresets[idx] = updated;
+  renderSeqMotionPresetList();
+}
+
+function renderSeqMotionPresetList() {
+  const host = document.getElementById('seqMotionPresetList');
+  if (!host) return;
+  if (!moverPresets.length) {
+    host.innerHTML = '<span style="font-size:12px;color:var(--text-dim)">No motion presets — create them under Config → Motion.</span>';
+    return;
+  }
+  host.innerHTML = '';
+  const sorted = moverPresets.slice().sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  for (const p of sorted) {
+    const row = document.createElement('div');
+    row.className = 'config-row';
+    row.style.alignItems = 'center';
+    const fixCount = (p.positions || []).length;
+    row.innerHTML = `<label style="display:flex;align-items:center;gap:8px;flex:1;cursor:pointer;margin:0">
+      <input type="checkbox" class="seq-mp-exclude" data-pid="${p.id}" style="accent-color:var(--accent)" ${p.exclude_from_sequence ? 'checked' : ''}>
+      <span><strong>${esc(p.name)}</strong> <span style="font-size:11px;color:var(--text-dim)">(${fixCount} fixture${fixCount === 1 ? '' : 's'})</span></span>
+    </label>
+    <span style="font-size:10px;color:var(--text-dim)">exclude from auto-seq</span>`;
+    const cb = row.querySelector('.seq-mp-exclude');
+    cb.addEventListener('change', async () => {
+      cb.disabled = true;
+      try {
+        await setMoverPresetExcludeFromSequence(p.id, cb.checked);
+        if (moverEditingPresetId === p.id) {
+          document.getElementById('moverExcludeFromSequence').checked = cb.checked;
+        }
+        renderMoverPresetList();
+      } catch (e) {
+        cb.checked = !cb.checked;
+        alert(e.message || 'Could not update preset');
+      } finally {
+        cb.disabled = false;
+      }
+    });
+    host.appendChild(row);
+  }
+}
+
 async function loadMoverConfig() {
   try { moverPresets = await fetch('/api/mover-presets').then(r => r.json()); } catch { moverPresets = []; }
   try {
@@ -4129,6 +4185,7 @@ async function loadMoverConfig() {
   ensureMoverMultiSelection();
   renderMoverFixtureTabs();
   renderMoverPresetList();
+  renderSeqMotionPresetList();
   syncXYPadToFixture();
 }
 
@@ -4449,7 +4506,7 @@ function renderMoverPresetList() {
         + '<span class="mp-fix-val">' + pos.pan + '/' + pos.tilt + '</span></div>';
     }).join('');
     const systemBadge = p.is_system ? '<span style="font-size:9px;background:var(--cyan);color:#000;padding:1px 5px;border-radius:3px;margin-left:6px">SYSTEM</span>' : '';
-    const seqBadge = p.exclude_from_sequence ? '<span class="mp-no-seq-badge" title="Excluded from auto-generated sequences">NO SEQ</span>' : '';
+    const seqBadge = p.exclude_from_sequence ? '<span class="mp-no-seq-badge" title="Excluded from auto-generated sequences">EXCL SEQ</span>' : '';
     const deleteBtn = p.is_system ? '' : `<button type="button" class="mp-delete" title="Delete">&times;</button>`;
     const summary = esc(moverPresetPositionsSummary(p));
     card.innerHTML = `
@@ -4458,7 +4515,28 @@ function renderMoverPresetList() {
         <span class="mover-preset-card-actions">${deleteBtn}</span>
       </div>
       ${summary ? '<div class="mover-preset-summary" title="' + summary + '">' + summary + '</div>' : ''}
-      ${posRows ? '<div class="mover-preset-positions">' + posRows + '</div>' : ''}`;
+      ${posRows ? '<div class="mover-preset-positions">' + posRows + '</div>' : ''}
+      <label class="mp-exclude-seq-row" title="Auto-generated sequences will not use this preset">
+        <input type="checkbox" class="mp-exclude-seq-cb" ${p.exclude_from_sequence ? 'checked' : ''}> Exclude from sequences
+      </label>`;
+    const excludeCb = card.querySelector('.mp-exclude-seq-cb');
+    if (excludeCb) {
+      excludeCb.addEventListener('change', async (e) => {
+        e.stopPropagation();
+        excludeCb.disabled = true;
+        try {
+          await setMoverPresetExcludeFromSequence(p.id, excludeCb.checked);
+          if (moverEditingPresetId === p.id) {
+            document.getElementById('moverExcludeFromSequence').checked = excludeCb.checked;
+          }
+        } catch (err) {
+          excludeCb.checked = !excludeCb.checked;
+          alert(err.message || 'Could not update preset');
+        } finally {
+          excludeCb.disabled = false;
+        }
+      });
+    }
     card.addEventListener('click', (e) => {
       if (e.target.closest('.mp-delete') || e.target.closest('label') || e.target.closest('input')) return;
       editMoverPreset(p.id);

@@ -655,9 +655,12 @@ UI.renderMovers = function () {
   const grid = document.getElementById('moverPresetGrid');
   if (!grid) return;
   grid.innerHTML = S.moverPresets.length
-    ? S.moverPresets.map((p) =>
-        '<button class="preset-btn" data-pid="' + p.id + '">' +
-        '<span>' + (p.icon || '&#9673;') + '</span><span>' + esc(p.name) + '</span></button>').join('')
+    ? S.moverPresets.map((p) => {
+        const noSeq = p.exclude_from_sequence
+          ? ' <span class="preset-no-seq" title="Excluded from auto-generated sequences">·no seq</span>' : '';
+        return '<button class="preset-btn" data-pid="' + p.id + '">' +
+          '<span>' + (p.icon || '&#9673;') + '</span><span>' + esc(p.name) + noSeq + '</span></button>';
+      }).join('')
     : '<div class="scene-empty">No mover presets saved.</div>';
   const focusRow = document.getElementById('moverFocusRow');
   const focusHint = document.getElementById('moverFocusHint');

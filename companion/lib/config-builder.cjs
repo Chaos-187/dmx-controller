@@ -263,7 +263,7 @@ function addNavBar(controls, cols, rows, pageMap, currentPageName, navSection) {
       { key: 'Fixtures', label: 'Fixtures' },
       { key: 'Scenes', label: 'Scenes' },
       ...(pageMap.Gobos ? [{ key: 'Gobos', label: 'Gobos' }] : []),
-      ...(pageMap.Movers ? [{ key: 'Movers', label: 'Movers' }] : []),
+      ...(pageMap['Motion Presets'] ? [{ key: 'Motion Presets', label: 'Motion' }] : []),
       { key: 'Colors', label: 'Colors' },
       { key: 'Color FX', label: 'Color\nFX' },
       { key: 'Cell FX', label: 'Cell\nFX' },
@@ -401,7 +401,7 @@ function buildHomePage(pageMap, midiMappings, effects, cols, rows) {
     mkPageShortcut('Fixtures', 'Fixtures', pageMap, 0x48484a),
     mkPageShortcut('Scenes', 'Scenes', pageMap, 0x5856d6),
     ...(pageMap.Gobos ? [mkPageShortcut('Gobos', 'Gobos', pageMap, 0x5e35b1)] : []),
-    ...(pageMap.Movers ? [mkPageShortcut('Movers', 'Movers', pageMap, 0x2e7d32)] : []),
+    ...(pageMap['Motion Presets'] ? [mkPageShortcut('Motion Presets', 'Motion', pageMap, 0x2e7d32)] : []),
     mkPageShortcut('Colors', 'Colors', pageMap, 0x0a84ff),
     mkPageShortcut('Color FX', 'Color\nFX', pageMap, 0x0a84ff),
     mkPageShortcut('Cell FX', 'Cell\nFX', pageMap, 0x0a84ff),
@@ -653,10 +653,11 @@ function mkClearGoboButton() {
 }
 
 function mkMoverPresetButton(preset) {
-  const label = (preset.icon ? `${preset.icon} ` : '') + (preset.name || `Preset ${preset.id}`);
+  const base = (preset.icon ? `${preset.icon} ` : '') + (preset.name || `Preset ${preset.id}`);
+  const label = preset.exclude_from_sequence ? `${base}\n(no seq)` : base;
   return mkButton({
     text: labelText(label),
-    bgcolor: 0x2e7d32,
+    bgcolor: preset.exclude_from_sequence ? 0x1b5e20 : 0x2e7d32,
     color: 0xffffff,
     down: [mkAction('apply_mover_preset', {
       preset_id: String(preset.id),
@@ -675,7 +676,7 @@ function mkClearMovementButton() {
   });
 }
 
-function buildMoversPage(moverPresets, cols, rows, pageMap) {
+function buildMotionPresetsPage(moverPresets, cols, rows, pageMap) {
   const contentRows = rows - 1;
   const maxItems = cols * contentRows;
   const items = (moverPresets || [])
@@ -685,8 +686,8 @@ function buildMoversPage(moverPresets, cols, rows, pageMap) {
   items.push(mkClearMovementButton());
   const controls = {};
   fillGrid(controls, cols, contentRows, items.slice(0, maxItems));
-  addNavBar(controls, cols, rows, pageMap, 'Movers');
-  return mkPage('Movers', controls, cols, rows);
+  addNavBar(controls, cols, rows, pageMap, 'Motion Presets');
+  return mkPage('Motion Presets', controls, cols, rows);
 }
 
 function buildGobosHubPage(goboCatalog, cols, rows, pageMap) {
@@ -759,7 +760,7 @@ function computePageLayout(goboCatalog, moverPresets, cols, rows) {
   }
 
   if (moverPresets?.length) {
-    pageMap.Movers = pageNum++;
+    pageMap['Motion Presets'] = pageNum++;
   }
 
   pageMap.Colors = pageNum++;
@@ -801,7 +802,7 @@ function buildCompanionConfig(opts) {
   }
 
   if (moverPresets.length) {
-    pages[String(pageNum++)] = buildMoversPage(moverPresets, cols, rows, pageMap);
+    pages[String(pageNum++)] = buildMotionPresetsPage(moverPresets, cols, rows, pageMap);
   }
 
   pages[String(pageNum++)] = buildColorsPage(midiMappings, effects, cols, rows, pageMap);

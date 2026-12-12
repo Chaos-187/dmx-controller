@@ -73,7 +73,7 @@
       <span class="sidebar-icon">&#9728;</span> Lighting
     </button>
     <button class="config-sidebar-btn" data-cfgtab="movers">
-      <span class="sidebar-icon">&#10146;</span> Movers
+      <span class="sidebar-icon">&#10146;</span> Motion
     </button>
     <button class="config-sidebar-btn" data-cfgtab="effects">
       <span class="sidebar-icon">&#10024;</span> Effects
@@ -816,8 +816,8 @@
     <!-- ═══ Movers ═══ -->
     <div class="config-sub-page" id="cfgpage-movers">
       <div class="config-section">
-        <h3><span class="section-icon">&#10146;</span> Mover Presets</h3>
-        <p class="config-desc mover-config-desc">Active tab = XY pad. Ctrl+click tabs to multi-select. Save stores <em>selected</em> fixtures only.</p>
+        <h3><span class="section-icon">&#10146;</span> Motion Presets</h3>
+        <p class="config-desc mover-config-desc">Saved pan/tilt positions for movers. Active tab = XY pad. Ctrl+click tabs to multi-select. Save stores <em>selected</em> fixtures only. Use <strong>Exclude from sequences</strong> for manual/Companion-only positions (auto-generate will skip them).</p>
         <div class="mover-editor-layout">
           <div class="mover-editor-pane">
             <div class="mover-editor-compact">
@@ -847,8 +847,8 @@
                 <div class="mover-save-row">
                   <input type="text" id="moverPresetName" placeholder="Preset name">
                   <input type="hidden" id="moverPresetEditId" value="">
-                  <label class="mover-exclude-seq-label" title="Exclude from auto-generated sequences">
-                    <input type="checkbox" id="moverExcludeFromSequence" style="accent-color:var(--accent)"> No seq
+                  <label class="mover-exclude-seq-label" title="Auto-generated sequences will not use this preset">
+                    <input type="checkbox" id="moverExcludeFromSequence" style="accent-color:var(--accent)"> Exclude from sequences
                   </label>
                   <button class="btn btn-primary btn-sm" id="btnSaveMoverPreset">Save</button>
                   <button class="btn btn-secondary btn-sm" id="btnTestMoverPos">Test</button>
@@ -1010,6 +1010,12 @@
             <div class="config-row"><label>Slow</label><input type="number" id="genSpeedSlow" min="0" max="255" style="width:70px"></div>
             <div class="config-row"><label>Medium</label><input type="number" id="genSpeedMedium" min="0" max="255" style="width:70px"></div>
             <div class="config-row"><label>Fast</label><input type="number" id="genSpeedFast" min="0" max="255" style="width:70px"></div>
+          </div>
+          <div class="config-card" style="margin-top:16px">
+            <h4>Motion presets</h4>
+            <p class="config-desc">Presets from <strong>Config → Motion</strong>. Checked presets are <em>excluded</em> from auto-generated sequences (still usable in the editor, Touch, and Companion).</p>
+            <div id="seqMotionPresetList" class="seq-motion-preset-list" style="max-height:220px;overflow:auto"></div>
+            <p style="font-size:11px;color:var(--text-dim);margin-top:8px">Edit positions on the Motion tab; changes save immediately here.</p>
           </div>
           <div class="config-card" style="margin-top:16px">
             <div class="gen-card-header"><h4>Movement Styles</h4><button class="btn btn-sm gen-json-toggle" data-editor="genMovementStylesEditor" data-key="gen_movement_styles">{ }</button></div>
