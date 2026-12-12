@@ -1041,6 +1041,11 @@ function reapplyActiveColorOverrideToDmx() {
  * Set gobo wheel position on matching fixtures; latches override during sequences.
  * @returns {number[]} affected fixture ids
  */
+function normalizeGoboFixtureId(id) {
+  const n = Number(id);
+  return Number.isFinite(n) ? n : id;
+}
+
 function sendGoboToDmx(actionData, activate) {
   const channelMap = getFixtureChannelMapCached();
   const channelUpdates = {};
@@ -1069,6 +1074,9 @@ function sendGoboToDmx(actionData, activate) {
       sendColorToDmx(0, 0, 0, 0, null, false, colorIds);
     }
     broadcast({ type: 'goboOverride', active: false, goboByFixture: {} });
+    if (prevIds.length && isAnySequencePlaying?.()) {
+      nudgeActiveSequenceFrames?.();
+    }
     return affectedIds;
   }
 
@@ -1095,8 +1103,9 @@ function sendGoboToDmx(actionData, activate) {
     const dmxVal = resolveGoboDmxFromPayload(fix, actionData);
     if (dmxVal == null) continue;
 
-    const prevOv = touchOverrides.goboOverrideByFixture.get(fix.id)
-      || touchOverrides.goboOverrideByFixture.get(Number(fix.id));
+    const fid = normalizeGoboFixtureId(fix.id);
+    const prevOv = touchOverrides.goboOverrideByFixture.get(fid)
+      || touchOverrides.goboOverrideByFixture.get(fix.id);
     if (prevOv?.color && !hasBundledColor) {
       touchOverrides.colorOverrideFixtures.delete(fix.id);
       touchOverrides.colorOverrideFixtures.delete(Number(fix.id));
@@ -1109,7 +1118,7 @@ function sendGoboToDmx(actionData, activate) {
       || (actionData.slot_index != null && fix.gobo_wheel_map?.[actionData.slot_index]?.label)
       || null;
     const extras = resolveGoboExtrasFromPayload(fix, actionData);
-    touchOverrides.goboOverrideByFixture.set(fix.id, {
+    touchOverrides.goboOverrideByFixture.set(fid, {
       dmx_value: dmxVal,
       slot_index: actionData.slot_index,
       slot_label: slotLabel,
@@ -1120,8 +1129,8 @@ function sendGoboToDmx(actionData, activate) {
       focus: extras.focus,
     });
 
-    affectedIds.push(fix.id);
-    touchOverrides.goboOverrideFixtures.add(fix.id);
+    affectedIds.push(fid);
+    touchOverrides.goboOverrideFixtures.add(fid);
     const u = fix.universe;
     if (!channelUpdates[u]) channelUpdates[u] = {};
     const goboCh = fix.channels.find((c) => c.type === 'gobo');
@@ -1182,6 +1191,9 @@ function sendGoboToDmx(actionData, activate) {
     fixtureIds: affectedIds,
     goboByFixture: Object.fromEntries(touchOverrides.goboOverrideByFixture),
   });
+  if (affectedIds.length && isAnySequencePlaying?.()) {
+    nudgeActiveSequenceFrames?.();
+  }
   return affectedIds;
 }
 

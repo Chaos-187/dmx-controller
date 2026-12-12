@@ -612,30 +612,28 @@ function broadcast(msg) {
   for (const ws of wsClients) {
     if (ws.readyState === 1) ws.send(raw);
   }
+  if (msg.type === 'connection') {
+    setImmediate(() => broadcastStatusSnapshot());
+  }
 }
 
 function noop() {}
 
 // ─── Analysis helpers ───────────────────────────────────────────────────────
 
+function preferImportedVdjWaveforms() {
+  return config.use_vdj_waveform !== false;
+}
+
 function getAnalysisConfig() {
+  const preferVdj = preferImportedVdjWaveforms();
   return {
     TARGET_PEAKS: parseInt(db.getConfig('analysis_target_peaks') || '2000', 10),
     DECODE_SAMPLE_RATE: parseInt(db.getConfig('analysis_sample_rate') || '22050', 10),
     SECTION_SENSITIVITY: parseFloat(db.getConfig('analysis_section_sensitivity') || '1.2'),
     NORMALIZE_PERCENTILE: parseInt(db.getConfig('analysis_normalize_pct') || '99', 10),
-    ANALYSIS_WAVEFORM_SOURCE: (() => {
-      const m = db.getConfig('analysis_waveform_source');
-      if (m === 'ffmpeg' || m === 'vdj') return m;
-      if (config.use_vdj_waveform === false) return 'ffmpeg';
-      return db.getConfig('analysis_use_vdj_waveform') === '0' ? 'ffmpeg' : 'vdj';
-    })(),
-    USE_VDJ_WAVEFORM: (() => {
-      const src = db.getConfig('analysis_waveform_source');
-      if (src === 'ffmpeg') return false;
-      if (src === 'vdj') return true;
-      return config.use_vdj_waveform !== false && db.getConfig('analysis_use_vdj_waveform') !== '0';
-    })(),
+    ANALYSIS_WAVEFORM_SOURCE: preferVdj ? 'vdj' : 'ffmpeg',
+    USE_VDJ_WAVEFORM: preferVdj,
     VDJ_CACHE_DB_PATH: config.vdj_cache_db_path || db.getConfig('vdj_cache_db_path') || '',
     VDJ_DB_PATH: config.vdj_db_path || db.getConfig('vdj_db_path') || '',
   };
@@ -712,6 +710,121 @@ function ensureLocalTrack(filepath, deckNum) {
 /** One analysis at a time — avoids concurrent large writes to satellite.db. */
 let analyzeQueueTail = Promise.resolve();
 let vdjWaveformImportInProgress = false;
+let vdjLibraryImportInProgress = false;
+/** Latest import job for UI + WebSocket snapshot (late reconnects). */
+let activeImportJob = null;
+let importProgressTicker = null;
+const IMPORT_PROGRESS_TICK_MS = 250;
+
+function stopImportProgressTicker() {
+  if (importProgressTicker) {
+    clearInterval(importProgressTicker);
+    importProgressTicker = null;
+  }
+}
+
+function startImportProgressTicker(job) {
+  stopImportProgressTicker();
+  importProgressTicker = setInterval(() => {
+    if (!activeImportJob || activeImportJob.job !== job) return;
+    if (activeImportJob.phase !== 'progress' && activeImportJob.phase !== 'started') return;
+    const { job: j, phase, done, total, imported, skippedHasAnalysis, skippedNoCacheRow, skippedDecode } = activeImportJob;
+    broadcast({
+      type: 'import_progress',
+      job: j,
+      phase: 'progress',
+      done,
+      total,
+      imported,
+      skippedHasAnalysis,
+      skippedNoCacheRow,
+      skippedDecode,
+    });
+  }, IMPORT_PROGRESS_TICK_MS);
+}
+
+function patchActiveImportJob(job, patch) {
+  activeImportJob = {
+    job,
+    phase: 'progress',
+    done: 0,
+    total: 0,
+    imported: 0,
+    skippedHasAnalysis: 0,
+    skippedNoCacheRow: 0,
+    skippedDecode: 0,
+    ...activeImportJob,
+    ...patch,
+    job,
+    updated_at: Date.now(),
+  };
+}
+
+function getSatelliteStatusPayload() {
+  const active = getActiveHubEntry();
+  const activePublic = active ? hubRegistry._publicHub(active) : null;
+  return {
+    role: 'thaluxis_satellite',
+    product: brand.SATELLITE_DEFAULT_NAME,
+    name: config.satellite_name,
+    device_id: config.device_id,
+    active_hub: activePublic,
+    hubs: hubRegistry.getAll(),
+    hub_url: active?.hub_url || '',
+    hub_connected: state.hub_connected,
+    hub_last_error: state.hub_last_error || hub.lastError,
+    pair_status: activePublic?.pair_status || 'unpaired',
+    pair_message: active ? (pairMessages.get(active.id) || '') : '',
+    vdj_connected: state.connected,
+    vdj_deck_count: getDeckCount(),
+    vdj_deck_map: getVdjDeckMap(),
+    os2l_port: config.os2l_port,
+    auto_analyze: config.auto_analyze,
+    use_vdj_waveform: config.use_vdj_waveform !== false,
+    stats: state.stats,
+    decks: buildDecksStatusPayload(),
+    analysis_version: audioAnalyzer.ANALYSIS_VERSION,
+    import: activeImportJob,
+  };
+}
+
+function importUiBusy() {
+  return !!(activeImportJob || vdjLibraryImportInProgress || vdjWaveformImportInProgress);
+}
+
+function broadcastStatusSnapshot() {
+  if (importUiBusy()) {
+    broadcast({
+      type: 'status_lite',
+      hub_connected: state.hub_connected,
+      hub_last_error: state.hub_last_error || hub.lastError,
+      vdj_connected: state.connected,
+      import: activeImportJob,
+    });
+    return;
+  }
+  broadcast({ type: 'status', ...getSatelliteStatusPayload() });
+}
+
+function broadcastImportProgress(job, payload) {
+  const terminal = payload.phase === 'done' || payload.phase === 'error';
+  if (terminal) {
+    stopImportProgressTicker();
+    activeImportJob = null;
+    broadcast({ type: 'import_progress', job, ...payload });
+    return;
+  }
+
+  patchActiveImportJob(job, payload);
+
+  if (payload.phase === 'started' || payload.phase === 'parse') {
+    startImportProgressTicker(job);
+    broadcast({ type: 'import_progress', job, ...payload });
+    return;
+  }
+
+  // phase === 'progress': UI refresh via import progress ticker only (avoids WS floods).
+}
 
 function scheduleAnalyzeAndPush(localTrack, filePath, deckNum) {
   analyzeQueueTail = analyzeQueueTail
@@ -736,10 +849,9 @@ async function analyzeAndPush(localTrack, filePath, deckNum) {
 
   try {
     const analysisCfg = getAnalysisConfig();
-    const preferVdjImported = analysisCfg.ANALYSIS_WAVEFORM_SOURCE === 'vdj'
-      || analysisCfg.USE_VDJ_WAVEFORM !== false;
-
-    const existingRow = preferVdjImported ? hasCurrentLocalAnalysis(localTrack.id) : null;
+    const existingRow = preferImportedVdjWaveforms()
+      ? hasCurrentLocalAnalysis(localTrack.id)
+      : null;
     let result;
     if (existingRow) {
       result = analysisRowToPayload(existingRow);
@@ -917,29 +1029,7 @@ app.delete('/api/logs', (req, res) => {
 });
 
 app.get('/api/status', (req, res) => {
-  const active = getActiveHubEntry();
-  const activePublic = active ? hubRegistry._publicHub(active) : null;
-  res.json({
-    role: 'thaluxis_satellite',
-    product: brand.SATELLITE_DEFAULT_NAME,
-    name: config.satellite_name,
-    device_id: config.device_id,
-    active_hub: activePublic,
-    hubs: hubRegistry.getAll(),
-    hub_url: active?.hub_url || '',
-    hub_connected: state.hub_connected,
-    hub_last_error: state.hub_last_error || hub.lastError,
-    pair_status: activePublic?.pair_status || 'unpaired',
-    pair_message: active ? (pairMessages.get(active.id) || '') : '',
-    vdj_connected: state.connected,
-    vdj_deck_count: getDeckCount(),
-    vdj_deck_map: getVdjDeckMap(),
-    os2l_port: config.os2l_port,
-    auto_analyze: config.auto_analyze,
-    stats: state.stats,
-    decks: buildDecksStatusPayload(),
-    analysis_version: audioAnalyzer.ANALYSIS_VERSION,
-  });
+  res.json(getSatelliteStatusPayload());
 });
 
 app.get('/api/hubs', (req, res) => {
@@ -1078,6 +1168,9 @@ app.put('/api/config', (req, res) => {
   if (next.subscription_frequency != null) {
     next.subscription_frequency = Math.min(Math.max(parseInt(next.subscription_frequency, 10) || 25, 1), 100);
   }
+  if (next.use_vdj_waveform != null) {
+    next.use_vdj_waveform = next.use_vdj_waveform !== false;
+  }
   config = { ...config, ...next };
   networkDriveResults = applyNetworkDrivesFromConfig();
   if (next.vdj_db_path != null && String(next.vdj_db_path).trim()) {
@@ -1143,15 +1236,26 @@ app.post('/api/vdj/import-waveform-cache', (req, res) => {
     try {
       const tracks = db.getTracksForWaveformCacheImport();
       console.log(`[Satellite] Importing waveforms from cache.db for ${tracks.length} local track(s)…`);
-      broadcast({ type: 'waveform_cache_import', phase: 'started', total: tracks.length });
-      const result = vdjWaveformCache.importWaveformsForTracks(tracks, {
+      broadcastImportProgress('waveform_cache', { phase: 'started', total: tracks.length, done: 0 });
+      const result = await vdjWaveformCache.importWaveformsForTracks(tracks, {
         config: getAnalysisConfig(),
         vdjDbPath: config.vdj_db_path || db.getConfig('vdj_db_path') || '',
         onlyMissing,
+        batchSize: 50,
+        yieldStride: 8,
         getAnchorPoints,
         upsertAnalysis: (trackId, data) => db.upsertTrackAnalysis(trackId, data),
-        onProgress: ({ done, total, imported }) => {
-          broadcast({ type: 'waveform_cache_import', phase: 'progress', done, total, imported });
+        onStats: (stats) => {
+          patchActiveImportJob('waveform_cache', { phase: 'progress', ...stats });
+        },
+        onProgress: (stats) => {
+          patchActiveImportJob('waveform_cache', { phase: 'progress', ...stats });
+        },
+        onLog: ({ done, total, imported, skippedNoCacheRow }) => {
+          console.log(
+            `[Satellite] Waveform cache import ${done}/${total} `
+            + `(${imported} imported, ${skippedNoCacheRow} not in cache)…`,
+          );
         },
       });
       if (result.ok && !result.cancelled) {
@@ -1162,10 +1266,11 @@ app.post('/api/vdj/import-waveform-cache', (req, res) => {
       } else if (result.error) {
         console.warn(`[Satellite] Waveform cache import: ${result.error}`);
       }
-      broadcast({ type: 'waveform_cache_import', phase: 'done', ...result });
+      broadcastImportProgress('waveform_cache', { phase: 'done', ...result });
+      broadcastStatusSnapshot();
     } catch (e) {
       console.error(`[Satellite] Waveform cache import failed: ${e.message}`);
-      broadcast({ type: 'waveform_cache_import', phase: 'error', error: e.message });
+      broadcastImportProgress('waveform_cache', { phase: 'error', error: e.message });
     } finally {
       vdjWaveformImportInProgress = false;
     }
@@ -1173,6 +1278,9 @@ app.post('/api/vdj/import-waveform-cache', (req, res) => {
 });
 
 app.post('/api/tracks/import', (req, res) => {
+  if (vdjLibraryImportInProgress) {
+    return res.status(409).json({ error: 'VDJ library import already running' });
+  }
   try {
     let xmlPath = config.vdj_db_path || db.getConfig('vdj_db_path');
     if (!xmlPath) xmlPath = vdjParser.findVdjDatabase();
@@ -1181,18 +1289,44 @@ app.post('/api/tracks/import', (req, res) => {
     const check = resolveVdjPathOrError(xmlPath);
     if (check.error) return res.status(400).json({ error: check.error, hint: check.hint });
 
-    console.log(`[Satellite] Opening VDJ database: ${check.path}`);
-    const tracks = vdjParser.parseVdjDatabase(check.path);
-    console.log(`[Satellite] VDJ database closed after read`);
-    const result = db.importTracks(tracks);
-    config.vdj_db_path = check.path;
-    saveConfigFile();
-    console.log(`[Satellite] VDJ import via UI: ${result.total} tracks (${result.inserted} new) from ${check.path}`);
-    res.json({
-      ...result,
-      path: check.path,
-      resolved_from: check.resolvedFrom || undefined,
-    });
+    res.json({ ok: true, started: true, path: check.path });
+
+    (async () => {
+      vdjLibraryImportInProgress = true;
+      try {
+        console.log(`[Satellite] Opening VDJ database: ${check.path}`);
+        broadcastImportProgress('vdj_library', { phase: 'parse', detail: 'Reading database.xml…' });
+        const tracks = vdjParser.parseVdjDatabase(check.path);
+        console.log(`[Satellite] VDJ database closed after read (${tracks.length} tracks)`);
+        broadcastImportProgress('vdj_library', { phase: 'started', total: tracks.length, done: 0 });
+
+        const result = await db.importTracksBatched(tracks, {
+          batchSize: 150,
+          onProgress: (done, total) => {
+            broadcastImportProgress('vdj_library', { phase: 'progress', done, total });
+          },
+        });
+
+        config.vdj_db_path = check.path;
+        saveConfigFile();
+        console.log(
+          `[Satellite] VDJ import via UI: ${result.total} tracks `
+          + `(${result.inserted} new) from ${check.path}`,
+        );
+        broadcastImportProgress('vdj_library', {
+          phase: 'done',
+          ...result,
+          path: check.path,
+          resolved_from: check.resolvedFrom || undefined,
+        });
+        broadcastStatusSnapshot();
+      } catch (e) {
+        console.error(`[Satellite] VDJ library import failed: ${e.message}`);
+        broadcastImportProgress('vdj_library', { phase: 'error', error: e.message });
+      } finally {
+        vdjLibraryImportInProgress = false;
+      }
+    })();
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -1285,13 +1419,7 @@ const wss = new WebSocketServer({ server: httpServer });
 
 wss.on('connection', (ws) => {
   wsClients.add(ws);
-  ws.send(JSON.stringify({
-    type: 'status',
-    hub_connected: state.hub_connected,
-    vdj_connected: state.connected,
-    decks: buildDecksStatusPayload(),
-    stats: state.stats,
-  }));
+  ws.send(JSON.stringify({ type: 'status', ...getSatelliteStatusPayload() }));
   ws.on('close', () => wsClients.delete(ws));
 });
 
@@ -1587,12 +1715,7 @@ async function hubPingLoop() {
     hubConnection.activeWasConnected = activeConnected;
   }
 
-  broadcast({
-    type: 'hub_status',
-    connected: state.hub_connected,
-    error: state.hub_last_error,
-    hubs: hubRegistry.getAll(),
-  });
+  broadcastStatusSnapshot();
   setTimeout(hubPingLoop, config.ping_interval_ms);
 }
 

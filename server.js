@@ -3098,6 +3098,11 @@ function hasMoverSpeedTouchOverride(fixtureId) {
   return touchOverrides.moverSpeedOverrideFixtures.has(normalizeFixtureId(fixtureId));
 }
 
+function hasGoboTouchOverride(fixtureId) {
+  const nid = normalizeFixtureId(fixtureId);
+  return touchOverrides.goboOverrideFixtures.has(nid) || touchOverrides.goboOverrideFixtures.has(fixtureId);
+}
+
 function getMoverSpeedTouchOverride(fixtureId) {
   return touchOverrides.moverSpeedOverrideByFixture.get(normalizeFixtureId(fixtureId));
 }
@@ -6660,7 +6665,7 @@ function processSequenceAtTime(deckNum, timeMs, opts = {}) {
     // Check if this fixture has touch color/movement overrides active
     const hasColorOverride = touchOverrides.colorOverrideFixtures.has(fixtureId);
     const hasMovementOverride = touchOverrides.movementOverrideFixtures.has(fixtureId);
-    const hasGoboOverride = touchOverrides.goboOverrideFixtures.has(fixtureId);
+    const hasGoboOverride = hasGoboTouchOverride(fixtureId);
     const hasFocusOverride = touchOverrides.focusOverrideFixtures.has(fixtureId);
     const hasMoverSpeedOverride = hasMoverSpeedTouchOverride(fixtureId);
     const hasSmokeOverride = touchOverrides.smokeOverrideFixtures.has(fixtureId);
@@ -6682,6 +6687,7 @@ function processSequenceAtTime(deckNum, timeMs, opts = {}) {
       if (hasColorOverride && COLOR_CHANNELS.has(ch.type)) continue;
       if (hasMovementOverride && PAN_TILT.has(ch.type)) continue;
       if (hasGoboOverride && ch.type === 'gobo') continue;
+      if (hasGoboOverride && ch.type === 'gobo_rotation') continue;
       if (hasFocusOverride && ch.type === 'focus') continue;
       if (hasMoverSpeedOverride && isMoverSpeedChannel(ch, fixMap.channels)) continue;
       if (hasSmokeOverride && ch.type === 'smoke') continue;
@@ -6908,12 +6914,15 @@ function processSequenceAtTime(deckNum, timeMs, opts = {}) {
 
       const hasColorOverride = touchOverrides.colorOverrideFixtures.has(fid);
       const hasMovementOverride = touchOverrides.movementOverrideFixtures.has(fid);
+      const hasGoboOverride = hasGoboTouchOverride(fid);
       const hasMoverSpeedOverride = hasMoverSpeedTouchOverride(fid);
       const hasSmokeOverride = touchOverrides.smokeOverrideFixtures.has(fid);
 
       for (const ch of fixMap.channels) {
         if (hasColorOverride && COLOR_CHANNELS.has(ch.type)) continue;
         if (hasMovementOverride && PAN_TILT.has(ch.type)) continue;
+        if (hasGoboOverride && ch.type === 'gobo') continue;
+        if (hasGoboOverride && ch.type === 'gobo_rotation') continue;
         if (hasMoverSpeedOverride && isMoverSpeedChannel(ch, fixMap.channels)) continue;
         if (hasSmokeOverride && ch.type === 'smoke') continue;
       // Atmosphere (fire/flame) is manual-only — never driven by sequences
@@ -7100,9 +7109,11 @@ function applyActiveGoboOverrideToUpdates(channelUpdates) {
   const fixtures = getFixtureChannelMapCached();
   const fallback = touchOverrides.activeGoboOverride;
   for (const fix of fixtures) {
-    if (!touchOverrides.goboOverrideFixtures.has(fix.id)) continue;
+    if (!hasGoboTouchOverride(fix.id)) continue;
     if (isFixtureDisabled(fix.id)) continue;
-    let ov = touchOverrides.goboOverrideByFixture.get(fix.id)
+    const fid = normalizeFixtureId(fix.id);
+    let ov = touchOverrides.goboOverrideByFixture.get(fid)
+      || touchOverrides.goboOverrideByFixture.get(fix.id)
       || touchOverrides.goboOverrideByFixture.get(Number(fix.id));
     if (!ov && fallback?.dmx_value != null) ov = fallback;
     if (!ov || ov.dmx_value == null) continue;
@@ -7449,7 +7460,7 @@ async function runVdjWaveformCacheImport({ signal, updateBootStep = false, onlyM
     const tracks = db.getTracksForWaveformCacheImport();
     console.log(`[VDJ] Importing waveforms from cache.db for ${tracks.length.toLocaleString()} hub tracks…`);
     broadcast({ type: 'vdj_import', phase: 'waveform_cache', done: 0, total: tracks.length });
-    const result = vdjWaveformCache.importWaveformsForTracks(tracks, {
+    const result = await vdjWaveformCache.importWaveformsForTracks(tracks, {
       config: getAnalysisConfig(),
       vdjDbPath: db.getConfig('vdj_db_path'),
       onlyMissing,

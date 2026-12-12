@@ -454,6 +454,7 @@
       <div class="row">
         <div class="field" style="display:flex;align-items:center;gap:10px;margin-top:4px">
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin:0"><input type="checkbox" id="useVdjWaveform" checked style="width:18px;height:18px"> Prefer <strong>imported</strong> VDJ waveforms when pushing to hub (import cache below; otherwise ffmpeg)</label>
+          <span class="hint" style="margin:0">Toggles save immediately. Unchecked = always re-analyze with ffmpeg on deck load.</span>
         </div>
       </div>
       <div class="row">
@@ -708,6 +709,92 @@
     }
 
     let decksCache = {};
+    let statusWsConnected = false;
+    let statusFallbackTimer = null;
+    let uiImportBusy = false;
+    let deckRenderScheduled = false;
+    let importStatusRaf = 0;
+    let pendingImportStatusText = '';
+
+    function applyStatusPayload(s) {
+      if (!s) return;
+      const active = s.active_hub;
+      const hubPill = document.getElementById('hubStatus');
+      if (hubPill) {
+        hubPill.textContent = active
+          ? (s.hub_connected ? 'connected' : 'offline')
+          : 'none';
+        hubPill.className = 'pill ' + (s.hub_connected ? 'ok' : 'bad');
+      }
+      if (!uiImportBusy) {
+        document.getElementById('pairStatus').textContent = s.pair_status || '—';
+        document.getElementById('pairStatus').className = 'pill ' + pairPillClass(s.pair_status);
+        document.getElementById('pairMessage').textContent = s.pair_message || '';
+        document.getElementById('deckCountStatus').textContent = `${s.vdj_deck_count || 4} (VDJ ${(s.vdj_deck_map || [1, 2, 3, 4]).join('/')})`;
+      }
+      const vdjPill = document.getElementById('vdjStatus');
+      if (vdjPill && s.vdj_connected != null) {
+        vdjPill.textContent = s.vdj_connected ? 'connected' : 'disconnected';
+        vdjPill.className = 'pill ' + (s.vdj_connected ? 'ok' : 'bad');
+      }
+      if (s.decks && !uiImportBusy) {
+        decksCache = s.decks;
+        renderDecks(decksCache);
+      }
+      if (s.stats && !uiImportBusy) {
+        document.getElementById('stats').innerHTML = Object.entries(s.stats).map(([k, v]) =>
+          `<div class="stat"><span>${k.replace(/_/g, ' ')}</span><b>${v}</b></div>`).join('');
+      }
+      if (!uiImportBusy) {
+        renderActiveHubSummary(active, s.hub_connected);
+        if (s.hubs) renderHubs(s.hubs);
+      }
+      if (s.import && s.import.phase) {
+        const line = formatImportProgressLine(s.import.job || 'waveform_cache', s.import);
+        if (line) setImportStatusText(line);
+      }
+    }
+
+    function applyStatusLite(s) {
+      if (!s) return;
+      const hubPill = document.getElementById('hubStatus');
+      if (hubPill && s.hub_connected != null) {
+        hubPill.textContent = s.hub_connected ? 'connected' : 'offline';
+        hubPill.className = 'pill ' + (s.hub_connected ? 'ok' : 'bad');
+      }
+      const vdjPill = document.getElementById('vdjStatus');
+      if (vdjPill && s.vdj_connected != null) {
+        vdjPill.textContent = s.vdj_connected ? 'connected' : 'disconnected';
+        vdjPill.className = 'pill ' + (s.vdj_connected ? 'ok' : 'bad');
+      }
+      if (s.import && s.import.phase) {
+        const line = formatImportProgressLine(s.import.job || 'waveform_cache', s.import);
+        if (line) setImportStatusText(line);
+      }
+    }
+
+    function scheduleDeckRender() {
+      if (deckRenderScheduled) return;
+      deckRenderScheduled = true;
+      setTimeout(() => {
+        deckRenderScheduled = false;
+        renderDecks(decksCache);
+      }, uiImportBusy ? 800 : 0);
+    }
+
+    function startStatusFallbackPoll() {
+      if (statusFallbackTimer) return;
+      statusFallbackTimer = setInterval(() => {
+        if (!statusWsConnected) load();
+      }, 12000);
+    }
+
+    function stopStatusFallbackPoll() {
+      if (statusFallbackTimer) {
+        clearInterval(statusFallbackTimer);
+        statusFallbackTimer = null;
+      }
+    }
 
     function connectStatusWs() {
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -715,25 +802,43 @@
       try {
         ws = new WebSocket(`${proto}//${location.host}`);
       } catch {
+        statusWsConnected = false;
+        startStatusFallbackPoll();
         return;
       }
+      ws.onopen = () => {
+        statusWsConnected = true;
+        stopStatusFallbackPoll();
+      };
       ws.onmessage = (ev) => {
         let msg;
         try { msg = JSON.parse(ev.data); } catch { return; }
-        if (msg.type === 'status' && msg.decks) {
-          decksCache = msg.decks;
-          renderDecks(decksCache);
+        if (msg.type === 'status') {
+          applyStatusPayload(msg);
+        } else if (msg.type === 'status_lite') {
+          applyStatusLite(msg);
         } else if (msg.type === 'deck_update' && msg.deck != null && msg.state) {
           const num = msg.deck;
           const prev = decksCache[num] || {};
           const vdj = msg.vdj_deck != null ? msg.vdj_deck : prev.vdj_deck;
           decksCache[num] = enrichDeckEntry(num, { ...prev, ...msg.state, vdj_deck: vdj });
-          renderDecks(decksCache);
-        } else if (msg.type === 'waveform_cache_import') {
-          handleWaveformCacheImportWs(msg);
+          if (uiImportBusy) scheduleDeckRender();
+          else renderDecks(decksCache);
+        } else if (msg.type === 'connection') {
+          document.getElementById('vdjStatus').textContent = msg.connected ? 'connected' : 'disconnected';
+          document.getElementById('vdjStatus').className = 'pill ' + (msg.connected ? 'ok' : 'bad');
+        } else if (msg.type === 'import_progress' || msg.type === 'waveform_cache_import') {
+          handleImportProgressWs(msg.type === 'waveform_cache_import'
+            ? { ...msg, job: 'waveform_cache' }
+            : msg);
         }
       };
-      ws.onclose = () => { setTimeout(connectStatusWs, 2500); };
+      ws.onclose = () => {
+        statusWsConnected = false;
+        startStatusFallbackPoll();
+        load();
+        setTimeout(connectStatusWs, 2500);
+      };
     }
 
     function renderActiveHubSummary(active, hubConnected) {
@@ -755,25 +860,10 @@
     }
 
     async function load() {
-      const res = await fetch('/api/status');
-      const s = await res.json();
-      const active = s.active_hub;
-      document.getElementById('hubStatus').textContent = active
-        ? (s.hub_connected ? 'connected' : 'offline')
-        : 'none';
-      document.getElementById('hubStatus').className = 'pill ' + (s.hub_connected ? 'ok' : 'bad');
-      document.getElementById('pairStatus').textContent = s.pair_status || '—';
-      document.getElementById('pairStatus').className = 'pill ' + pairPillClass(s.pair_status);
-      document.getElementById('pairMessage').textContent = s.pair_message || '';
-      document.getElementById('vdjStatus').textContent = s.vdj_connected ? 'connected' : 'disconnected';
-      document.getElementById('vdjStatus').className = 'pill ' + (s.vdj_connected ? 'ok' : 'bad');
-      document.getElementById('deckCountStatus').textContent = `${s.vdj_deck_count || 4} (VDJ ${(s.vdj_deck_map || [1,2,3,4]).join('/')})`;
-      decksCache = s.decks || {};
-      renderDecks(decksCache);
-      document.getElementById('stats').innerHTML = Object.entries(s.stats || {}).map(([k,v]) =>
-        `<div class="stat"><span>${k.replace(/_/g,' ')}</span><b>${v}</b></div>`).join('');
-      renderActiveHubSummary(active, s.hub_connected);
-      renderHubs(s.hubs || []);
+      try {
+        const res = await fetch('/api/status');
+        applyStatusPayload(await res.json());
+      } catch { /* offline */ }
     }
 
     function networkDrivesFromForm() {
@@ -813,6 +903,27 @@
 
     vdjDeckCount.addEventListener('change', updateDeckMapVisibility);
 
+    const useVdjWaveformEl = document.getElementById('useVdjWaveform');
+    if (useVdjWaveformEl) {
+      useVdjWaveformEl.addEventListener('change', async () => {
+        try {
+          await fetch('/api/config', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ use_vdj_waveform: useVdjWaveformEl.checked }),
+          });
+          const libMsgEl = document.getElementById('libMsg');
+          if (libMsgEl) {
+            libMsgEl.textContent = useVdjWaveformEl.checked
+              ? 'Prefer imported VDJ waveforms: on (saved).'
+              : 'Prefer imported VDJ waveforms: off — deck analysis will use ffmpeg (saved).';
+          }
+        } catch (e) {
+          alert('Could not save preference: ' + e.message);
+        }
+      });
+    }
+
     async function loadConfig() {
       const c = await (await fetch('/api/config')).json();
       satelliteName.value = c.satellite_name || '';
@@ -824,7 +935,7 @@
       vdjDeckMapB.value = String(map[1] || 2);
       updateDeckMapVisibility();
       vdjDbPath.value = c.vdj_db_path || '';
-      if (useVdjWaveform) useVdjWaveform.checked = c.use_vdj_waveform !== false;
+      if (useVdjWaveformEl) useVdjWaveformEl.checked = c.use_vdj_waveform !== false;
       if (vdjCacheDbPath) vdjCacheDbPath.value = c.vdj_cache_db_path || '';
       const nd = (c.network_drives || [])[0] || {};
       netDriveLetter.value = nd.letter || 'W';
@@ -918,7 +1029,7 @@
           os2l_port: parseInt(os2lPort.value, 10) || 8787,
           subscription_frequency: parseInt(subscriptionFrequency.value, 10) || 25,
           vdj_db_path: vdjDbPath.value.trim(),
-          use_vdj_waveform: useVdjWaveform ? useVdjWaveform.checked : true,
+          use_vdj_waveform: useVdjWaveformEl ? useVdjWaveformEl.checked : true,
           vdj_cache_db_path: vdjCacheDbPath ? vdjCacheDbPath.value.trim() : '',
           network_drives: networkDrivesFromForm(),
         }),
@@ -960,34 +1071,78 @@
       });
     }
 
-    function setWaveformCacheStatusText(text) {
-      if (importCacheStatusHint) importCacheStatusHint.textContent = text || '';
-      if (libMsg && activeTab === 'settings') libMsg.textContent = text || '';
+    const importBtnEl = document.getElementById('importBtn');
+    const libMsgEl = document.getElementById('libMsg');
+
+    function setImportStatusText(text) {
+      pendingImportStatusText = text || '';
+      if (importStatusRaf) return;
+      importStatusRaf = requestAnimationFrame(() => {
+        importStatusRaf = 0;
+        const t = pendingImportStatusText;
+        if (importCacheStatusHint) importCacheStatusHint.textContent = t;
+        if (libMsgEl && (uiImportBusy || activeTab === 'settings')) libMsgEl.textContent = t;
+      });
     }
 
-    function handleWaveformCacheImportWs(msg) {
-      if (msg.phase === 'started') {
-        setWaveformCacheButtonsDisabled(true);
-        setWaveformCacheStatusText(`Importing cache (0 / ${msg.total || '?'})…`);
-      } else if (msg.phase === 'progress') {
-        setWaveformCacheStatusText(`Importing cache (${msg.done} / ${msg.total}, ${msg.imported || 0} new)…`);
-      } else if (msg.phase === 'done') {
-        setWaveformCacheButtonsDisabled(false);
-        if (msg.error) {
-          setWaveformCacheStatusText(`Import failed: ${msg.error}`);
-        } else {
-          setWaveformCacheStatusText(
-            `Done: ${msg.imported || 0} imported, ${msg.skippedHasAnalysis || 0} had analysis, ${msg.skippedNoCacheRow || 0} not in cache.`,
-          );
+    function formatImportProgressLine(job, msg) {
+      const label = job === 'vdj_library' ? 'VDJ library' : 'VDJ cache';
+      if (msg.phase === 'parse') return msg.detail || `Reading ${label}…`;
+      if (msg.phase === 'started' && job === 'vdj_library') {
+        return `Importing ${label} 0/${msg.total || '?'} (0%)…`;
+      }
+      if (msg.phase === 'started' && job === 'waveform_cache') {
+        return `Importing ${label} 0/${msg.total || '?'} (0%)…`;
+      }
+      if (msg.phase === 'progress') {
+        const pct = msg.total ? Math.round((msg.done / msg.total) * 100) : 0;
+        if (job === 'vdj_library') {
+          return `Importing ${label} ${msg.done}/${msg.total} (${pct}%)…`;
         }
-      } else if (msg.phase === 'error') {
-        setWaveformCacheButtonsDisabled(false);
-        setWaveformCacheStatusText(`Import failed: ${msg.error || 'unknown error'}`);
+        return `Importing ${label} ${msg.done}/${msg.total} (${pct}%) · ${msg.imported || 0} new`
+          + ` · ${msg.skippedHasAnalysis || 0} already analyzed · ${msg.skippedNoCacheRow || 0} not in cache…`;
+      }
+      if (msg.phase === 'done') {
+        if (msg.error) return `${label} failed: ${msg.error}`;
+        if (job === 'vdj_library') {
+          return `VDJ library: ${msg.total || msg.done || '?'} tracks (${msg.inserted || 0} new) from ${msg.path || 'database'}.`;
+        }
+        return `VDJ cache: ${msg.imported || 0} imported, ${msg.skippedHasAnalysis || 0} already had analysis, ${msg.skippedNoCacheRow || 0} not in cache.`;
+      }
+      if (msg.phase === 'error') return `${label} failed: ${msg.error || 'unknown error'}`;
+      return '';
+    }
+
+    function handleImportProgressWs(msg) {
+      const job = msg.job || 'waveform_cache';
+      uiImportBusy = msg.phase !== 'done' && msg.phase !== 'error';
+      const line = formatImportProgressLine(job, msg);
+      if (line) setImportStatusText(line);
+
+      if (job === 'waveform_cache') {
+        if (msg.phase === 'started') setWaveformCacheButtonsDisabled(true);
+        if (msg.phase === 'done' || msg.phase === 'error') setWaveformCacheButtonsDisabled(false);
+      }
+      if (job === 'vdj_library') {
+        if (msg.phase === 'parse' || msg.phase === 'started' || msg.phase === 'progress') {
+          if (importBtnEl) importBtnEl.disabled = true;
+        }
+        if (msg.phase === 'done' || msg.phase === 'error') {
+          if (importBtnEl) importBtnEl.disabled = false;
+          if (msg.path) {
+            const vdjPathInput = document.getElementById('vdjDbPath');
+            if (vdjPathInput) vdjPathInput.value = msg.path;
+          }
+        }
+      }
+      if (msg.phase === 'done' || msg.phase === 'error') {
+        uiImportBusy = false;
+        load();
       }
     }
 
     async function startWaveformCacheImport() {
-      setWaveformCacheStatusText('Starting…');
+      setImportStatusText('Starting VDJ cache import…');
       setWaveformCacheButtonsDisabled(true);
       try {
         const r = await (await fetch('/api/vdj/import-waveform-cache', {
@@ -996,14 +1151,14 @@
           body: '{}',
         })).json();
         if (r.error) {
-          setWaveformCacheStatusText(r.error);
+          setImportStatusText(r.error);
           setWaveformCacheButtonsDisabled(false);
         } else if (!r.started) {
-          setWaveformCacheStatusText('Import could not be started.');
+          setImportStatusText('Import could not be started.');
           setWaveformCacheButtonsDisabled(false);
         }
       } catch (e) {
-        setWaveformCacheStatusText(e.message);
+        setImportStatusText(e.message);
         setWaveformCacheButtonsDisabled(false);
       }
     }
@@ -1011,26 +1166,35 @@
     if (importWaveformCacheBtn) importWaveformCacheBtn.onclick = () => startWaveformCacheImport();
     if (importWaveformCacheBtnStatus) importWaveformCacheBtnStatus.onclick = () => startWaveformCacheImport();
 
-    importBtn.onclick = async () => {
-      libMsg.textContent = 'Importing…';
-      if (vdjDbPath.value.trim() || netDriveUnc.value.trim()) {
-        await fetch('/api/config', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            vdj_db_path: vdjDbPath.value.trim(),
-            network_drives: networkDrivesFromForm(),
-          }),
-        });
-      }
-      const r = await (await fetch('/api/tracks/import', { method: 'POST' })).json();
-      if (r.error) {
-        libMsg.textContent = r.hint ? `${r.error} — try: ${r.hint}` : r.error;
-      } else {
-        libMsg.textContent = `Imported ${r.total} tracks from ${r.path}.`;
-        if (r.path) vdjDbPath.value = r.path;
-      }
-    };
+    if (importBtnEl) {
+      importBtnEl.onclick = async () => {
+        setImportStatusText('Starting VDJ library import…');
+        importBtnEl.disabled = true;
+        if (vdjDbPath.value.trim() || netDriveUnc.value.trim()) {
+          await fetch('/api/config', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              vdj_db_path: vdjDbPath.value.trim(),
+              network_drives: networkDrivesFromForm(),
+            }),
+          });
+        }
+        try {
+          const r = await (await fetch('/api/tracks/import', { method: 'POST' })).json();
+          if (r.error) {
+            setImportStatusText(r.hint ? `${r.error} — try: ${r.hint}` : r.error);
+            importBtnEl.disabled = false;
+          } else if (!r.started) {
+            setImportStatusText('Library import could not be started.');
+            importBtnEl.disabled = false;
+          }
+        } catch (e) {
+          setImportStatusText(e.message);
+          importBtnEl.disabled = false;
+        }
+      };
+    }
 
     syncBtn.onclick = async () => {
       libMsg.textContent = 'Starting background sync…';
@@ -1047,7 +1211,6 @@
     loadConfig();
     load();
     connectStatusWs();
-    setInterval(load, 5000);
     if (activeTab === 'log') startLogPolling();
   </script>
 </body>
