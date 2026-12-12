@@ -242,6 +242,11 @@ function multicellColorOutput(channelType, brightness, baseValues, data, params,
   if (channelType === 'dimmer') return Math.round(255 * b);
   if (!COLOR_CHANNELS.has(channelType)) return null;
 
+  if (params.live_color_override) {
+    const val = baseValues[channelType] !== undefined ? baseValues[channelType] : 255;
+    return Math.round(val * b);
+  }
+
   const phase = colorPhase != null ? ((colorPhase % 1) + 1) % 1 : 0;
   const palette = getEffectPaletteRgb(data, params);
   if (usePaletteColors(data, params) && palette) {

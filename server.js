@@ -3316,6 +3316,23 @@ function applyLiveColorOverrideForMulticell(fixMap, effectBaseVals, effectParams
   );
 }
 
+/**
+ * Touch/Companion color latch normally blocks sequence color channels (solid override).
+ * Multi-cell effect cues must keep driving RGB/dimmer so patterns animate with the latched base color.
+ */
+function sequenceSkipColorChannelForTouchOverride(hasColorOverride, cue, fixMap) {
+  if (!hasColorOverride) return false;
+  if (
+    touchOverrides.activeColorOverride
+    && (fixMap.cell_count || 0) > 0
+    && cue?.cue_type === 'effect'
+    && cue.effect_id
+  ) {
+    return false;
+  }
+  return true;
+}
+
 function sequenceForClient(seq) {
   if (!seq) return null;
   const cueCount = seq.cues?.length ?? seq.cue_count ?? 0;
@@ -6999,7 +7016,7 @@ function processSequenceAtTime(deckNum, timeMs, opts = {}) {
     for (const ch of fixMap.channels) {
       if (!shouldApplyCellCue(cue.cell, ch)) continue;
       // Skip channels that are overridden by touch UI
-      if (hasColorOverride && COLOR_CHANNELS.has(ch.type)) continue;
+      if (sequenceSkipColorChannelForTouchOverride(hasColorOverride, cue, fixMap) && COLOR_CHANNELS.has(ch.type)) continue;
       if (hasMovementOverride && PAN_TILT.has(ch.type)) continue;
       if (hasGoboOverride && ch.type === 'gobo') continue;
       if (hasGoboOverride && ch.type === 'gobo_rotation') continue;
@@ -7234,7 +7251,7 @@ function processSequenceAtTime(deckNum, timeMs, opts = {}) {
       const hasSmokeOverride = touchOverrides.smokeOverrideFixtures.has(fid);
 
       for (const ch of fixMap.channels) {
-        if (hasColorOverride && COLOR_CHANNELS.has(ch.type)) continue;
+        if (sequenceSkipColorChannelForTouchOverride(hasColorOverride, rigCue, fixMap) && COLOR_CHANNELS.has(ch.type)) continue;
         if (hasMovementOverride && PAN_TILT.has(ch.type)) continue;
         if (hasGoboOverride && ch.type === 'gobo') continue;
         if (hasGoboOverride && ch.type === 'gobo_rotation') continue;

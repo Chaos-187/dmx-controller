@@ -1,6 +1,6 @@
-npm run release:prepare -- 1.4.4
-git commit -am "Release v1.4.4"
-git tag v1.4.4
+npm run release:prepare -- 1.4.5
+git commit -am "Release v1.4.5"
+git tag v1.4.5
 git push origin main
-git push origin v1.4.4
+git push origin v1.4.5
 npm run build
