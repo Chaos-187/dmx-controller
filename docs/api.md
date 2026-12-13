@@ -1171,9 +1171,12 @@ WebSocket broadcast: `{ "type": "masterDimmer", "value": number }`, `{ "type": "
 The hub uses **`applyTouchDimmerChain`** so group submasters (product of all groups the fixture is in) and master dimmer combine consistently:
 
 - **Moving heads / washes with true hardware dimmer × RGB:** only the **dimmer** channel is scaled (RGB DMX left unchanged).
-- **LED pars, bars, multicell, pixel tape:** **red/green/blue/white** (and amber/uv) are scaled in software; the global dimmer channel is not used as the submaster (typically held at full).
+- **LED pars, bars, multicell, pixel tape, moving head wash:** **red/green/blue/white** (and amber/uv) are scaled in software when the type has master RGB channels; the global dimmer is not the submaster (typically held at full).
+- **Moving head spot / discharge movers** with true hardware dimmer × RGB: only the **dimmer** channel is scaled.
 
-Fixture type **category** drives this (`par`, `led_bar`, `multi_cell`, `pixel_tape`, or RGB without a global dimmer). Custom types that behave like pars should use category **par** or **led_bar**.
+Fixture type **category** drives this (`par`, `led_bar`, `multi_cell`, `pixel_tape`, `moving_head_wash`, or RGB without a global dimmer). Sequence output also applies submasters when auto-opening shutter / default dimmer (`ensureShutterOpenInUpdates` in `effects-engine.js`).
+
+Custom types that behave like pars should use category **par**, **led_bar**, or **moving_head_wash**.
 
 ### Regression note
 

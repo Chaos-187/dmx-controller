@@ -48,6 +48,15 @@ Additional gaps:
 4. **Moving head wash (hardware multiply):** Dim via dimmer channel only; RGB DMX should not be double-scaled (no “double dip”).
 5. **Active scene with effects:** With a scene running effect entries on pars, dimmers should affect scene output without resetting effect phase (uses stored `sceneEffectStartTime`).
 
+### Follow-up: moving head washes still not dimming (2025-12-13)
+
+**Extra cause:** `ensureShutterOpenInUpdates()` in `effects-engine.js` pins the **dimmer channel to full** whenever a cue drives RGB/color but does not explicitly output dimmer — which overwrote touch **group** submasters every sequence frame.
+
+**Extra fix:**
+
+- Pass `applyTouchDimmerChain` into `ensureShutterOpenInUpdates` / `ensureManualProgramChannelsForRgbOutput` when filling default dimmer.
+- Treat fixture category **`moving_head_wash`** like LED pars for software RGB submastering when the type has master RGB channels.
+
 ### Custom fixture types
 
-If a wash is typed as `custom` (or another category) but behaves like a par (dimmer does not multiply RGB), either set the fixture type category to **par** / **led_bar**, or extend `rgbNeedsSoftwareTouchDim()` in `server.js` for that category.
+If a wash is typed as `custom` (or another category) but behaves like a par (dimmer does not multiply RGB), set category to **par**, **led_bar**, or **moving_head_wash**, or extend `rgbNeedsSoftwareTouchDim()` in `server.js`.

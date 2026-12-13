@@ -502,7 +502,11 @@ function shutterOpenDmxForChannel(ch) {
 }
 
 /** Open shutter and ensure dimmer when a spot/mover is outputting color (incl. color wheel). */
-function ensureShutterOpenInUpdates(channelUpdates, fixtures, { activeStrobeFixtureIds = new Set(), applyInvertFn = null } = {}) {
+function ensureShutterOpenInUpdates(channelUpdates, fixtures, {
+  activeStrobeFixtureIds = new Set(),
+  applyInvertFn = null,
+  applyTouchDimmerChain = null,
+} = {}) {
   for (const fixMap of fixtures) {
     if (!fixtureHasLightOutputInUpdates(channelUpdates, fixMap)) continue;
     const u = fixMap.universe;
@@ -529,7 +533,11 @@ function ensureShutterOpenInUpdates(channelUpdates, fixtures, { activeStrobeFixt
       (ch) => ch.type === 'dimmer' && (!shutterCh || ch.dmx_address !== shutterCh.dmx_address),
     );
     if (dimmerCh && channelUpdates[u][dimmerCh.dmx_address] === undefined) {
-      let val = mapLogicalToSubRange(255, dimmerCh, 'dimmer');
+      let logical = 255;
+      if (typeof applyTouchDimmerChain === 'function') {
+        logical = applyTouchDimmerChain(logical, fixMap, 'dimmer');
+      }
+      let val = mapLogicalToSubRange(logical, dimmerCh, 'dimmer');
       if (applyInvertFn) val = applyInvertFn(val, dimmerCh);
       channelUpdates[u][dimmerCh.dmx_address] = val;
     }
@@ -543,6 +551,7 @@ function ensureShutterOpenInUpdates(channelUpdates, fixtures, { activeStrobeFixt
 function ensureManualProgramChannelsForRgbOutput(channelUpdates, fixtures, {
   applyInvertFn = null,
   activeStrobeFixtureIds = new Set(),
+  applyTouchDimmerChain = null,
 } = {}) {
   for (const fixMap of fixtures) {
     if (!fixtureHasLightOutputInUpdates(channelUpdates, fixMap)) continue;
@@ -578,7 +587,11 @@ function ensureManualProgramChannelsForRgbOutput(channelUpdates, fixtures, {
       if (!strobeActive && ch.type === 'dimmer' && channelHasStrobeSubRange(ch)) {
         const cur = channelUpdates[u][addr];
         if (cur === undefined || dmxValueInRangeType(ch, cur, 'strobe')) {
-          let val = mapLogicalToSubRange(255, ch, 'dimmer');
+          let logical = 255;
+          if (typeof applyTouchDimmerChain === 'function') {
+            logical = applyTouchDimmerChain(logical, fixMap, 'dimmer');
+          }
+          let val = mapLogicalToSubRange(logical, ch, 'dimmer');
           const openBand = ch.ranges.find((r) => r.type === 'other' && r.min >= 200);
           if (openBand) val = Math.round((openBand.min + openBand.max) / 2);
           if (applyInvertFn) val = applyInvertFn(val, ch);

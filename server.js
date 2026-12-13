@@ -1584,8 +1584,8 @@ function applyGoboConfigPreviewToDmx(fixtures, { slot_index, slot, aim_only }) {
       if (rgb) applyTouchColorToFixture(channelUpdates, fix, rgb);
     }
   }
-  ensureShutterOpenInUpdates(channelUpdates, fixtures, { applyInvertFn: applyInvert });
-  ensureManualProgramChannelsForRgbOutput(channelUpdates, fixtures, { applyInvertFn: applyInvert });
+  ensureShutterOpenInUpdates(channelUpdates, fixtures, { applyInvertFn: applyInvert, applyTouchDimmerChain });
+  ensureManualProgramChannelsForRgbOutput(channelUpdates, fixtures, { applyInvertFn: applyInvert, applyTouchDimmerChain });
   return channelUpdates;
 }
 
@@ -4726,8 +4726,8 @@ app.post('/api/effects/run', (req, res) => {
     }
 
     const qaFixtures = st.fixtureIds.map(id => getFixtureChannelMapByIdCached(id)).filter(Boolean);
-    ensureShutterOpenInUpdates(channelUpdates, qaFixtures, { applyInvertFn: applyInvert });
-    ensureManualProgramChannelsForRgbOutput(channelUpdates, qaFixtures, { applyInvertFn: applyInvert });
+    ensureShutterOpenInUpdates(channelUpdates, qaFixtures, { applyInvertFn: applyInvert, applyTouchDimmerChain });
+    ensureManualProgramChannelsForRgbOutput(channelUpdates, qaFixtures, { applyInvertFn: applyInvert, applyTouchDimmerChain });
 
     for (const [u, chMap] of Object.entries(channelUpdates)) {
       const channels = Object.entries(chMap).map(([ch, val]) => ({ ch: +ch, val }));
@@ -5278,8 +5278,8 @@ function processSceneEffects(scene, startTime) {
       if (fix) sceneFixtures.push(fix);
     }
   }
-  ensureShutterOpenInUpdates(channelUpdates, sceneFixtures, { applyInvertFn: applyInvert });
-  ensureManualProgramChannelsForRgbOutput(channelUpdates, sceneFixtures, { applyInvertFn: applyInvert });
+  ensureShutterOpenInUpdates(channelUpdates, sceneFixtures, { applyInvertFn: applyInvert, applyTouchDimmerChain });
+  ensureManualProgramChannelsForRgbOutput(channelUpdates, sceneFixtures, { applyInvertFn: applyInvert, applyTouchDimmerChain });
 
   sendChannelUpdates(channelUpdates);
 }
@@ -5311,8 +5311,8 @@ function applyChannelValues(fix, channelValues, channelUpdates) {
       channelUpdates[u][ch.dmx_address] = applyInvert(mapped, ch);
     }
   }
-  ensureShutterOpenInUpdates(channelUpdates, [fix], { applyInvertFn: applyInvert });
-  ensureManualProgramChannelsForRgbOutput(channelUpdates, [fix], { applyInvertFn: applyInvert });
+  ensureShutterOpenInUpdates(channelUpdates, [fix], { applyInvertFn: applyInvert, applyTouchDimmerChain });
+  ensureManualProgramChannelsForRgbOutput(channelUpdates, [fix], { applyInvertFn: applyInvert, applyTouchDimmerChain });
 }
 
 /**
@@ -6653,8 +6653,8 @@ function handleSequenceCommand(ws, msg) {
         if (!previewUpdates[uni]) previewUpdates[uni] = {};
         previewUpdates[uni][ch.dmx_address] = v;
       }
-      ensureShutterOpenInUpdates(previewUpdates, [fixMap], { applyInvertFn: applyInvert });
-      ensureManualProgramChannelsForRgbOutput(previewUpdates, [fixMap], { applyInvertFn: applyInvert });
+      ensureShutterOpenInUpdates(previewUpdates, [fixMap], { applyInvertFn: applyInvert, applyTouchDimmerChain });
+      ensureManualProgramChannelsForRgbOutput(previewUpdates, [fixMap], { applyInvertFn: applyInvert, applyTouchDimmerChain });
       for (const [uni, chMap] of Object.entries(previewUpdates)) {
         if (!dmxUniverses[uni]) dmxUniverses[uni] = Buffer.alloc(512, 0);
         for (const [addr, v] of Object.entries(chMap)) {
@@ -6764,7 +6764,10 @@ function rgbNeedsSoftwareTouchDim(fixMap) {
     (c) => !c.cell && ['red', 'green', 'blue', 'white'].includes(c.type),
   );
   if (!hasMasterRgb) return false;
-  if (cat === 'par' || cat === 'led_bar' || cat === 'multi_cell' || cat === 'pixel_tape') {
+  if (
+    cat === 'par' || cat === 'led_bar' || cat === 'multi_cell' || cat === 'pixel_tape'
+    || cat === 'moving_head_wash'
+  ) {
     return true;
   }
   const hasGlobalDimmer = fixMap.channels.some((c) => c.type === 'dimmer' && !c.cell);
@@ -7388,10 +7391,15 @@ function processSequenceAtTime(deckNum, timeMs, opts = {}) {
   const activeStrobeFixtureIds = new Set(
     activeCues.filter(c => c.cue_type === 'strobe').map(c => c.fixture_id).filter(Boolean),
   );
-  ensureShutterOpenInUpdates(channelUpdates, allFixtures, { activeStrobeFixtureIds, applyInvertFn: applyInvert });
+  ensureShutterOpenInUpdates(channelUpdates, allFixtures, {
+    activeStrobeFixtureIds,
+    applyInvertFn: applyInvert,
+    applyTouchDimmerChain,
+  });
   ensureManualProgramChannelsForRgbOutput(channelUpdates, allFixtures, {
     activeStrobeFixtureIds,
     applyInvertFn: applyInvert,
+    applyTouchDimmerChain,
   });
   applyActiveColorOverrideToUpdates(channelUpdates, fixturesWithFx);
   applyActiveGoboOverrideToUpdates(channelUpdates);
