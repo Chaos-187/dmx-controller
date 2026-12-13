@@ -4091,6 +4091,11 @@ let moverSelectedFixture = null;
 /** @type {Set<number>} fixtures highlighted for bulk copy / multi setup */
 let moverMultiSelected = new Set();
 let moverEditingPresetId = null;
+/** @type {{ pan: number, tilt: number, fixtureId: number, fixtureName: string } | null} */
+let moverPanTiltClipboard = null;
+let _moverCtxTargetFixtureId = null;
+let moverLockPan = false;
+let moverLockTilt = false;
 
 function ensureMoverMultiSelection() {
   if (moverMultiSelected.size === 0 && moverFixtures.length > 0) {
@@ -4098,21 +4103,77 @@ function ensureMoverMultiSelection() {
   }
 }
 
-function copyMoverActiveToSelected() {
-  if (!moverSelectedFixture) return;
-  const src = moverPositions[moverSelectedFixture] || { pan: 128, tilt: 128 };
-  let n = 0;
-  for (const id of moverMultiSelected) {
-    if (id === moverSelectedFixture) continue;
-    moverPositions[id] = { pan: src.pan, tilt: src.tilt };
-    n += 1;
-  }
-  if (n === 0) {
-    alert('Select at least one other fixture (Ctrl+click tabs), or use Select all.');
-    return;
-  }
+function copyMoverPanTiltFrom(fixtureId) {
+  const pos = moverPositions[fixtureId] || { pan: 128, tilt: 128 };
+  const fix = moverFixtures.find((f) => f.id === fixtureId);
+  moverPanTiltClipboard = {
+    pan: pos.pan,
+    tilt: pos.tilt,
+    fixtureId,
+    fixtureName: fix ? fix.name : 'Fixture',
+  };
   renderMoverFixtureTabs();
 }
+
+function pasteMoverPanTiltTo(fixtureId) {
+  if (!moverPanTiltClipboard) return;
+  const { pan, tilt } = moverPanTiltClipboard;
+  moverPositions[fixtureId] = { pan, tilt };
+  moverSelectedFixture = fixtureId;
+  if (!moverMultiSelected.has(fixtureId)) moverMultiSelected.add(fixtureId);
+  syncXYPadToFixture();
+  sendLiveMoverPosition(fixtureId, pan, tilt);
+  renderMoverFixtureTabs();
+}
+
+function hideMoverFixtureContextMenu() {
+  const menu = document.getElementById('moverFixtureCtxMenu');
+  if (menu) menu.hidden = true;
+  _moverCtxTargetFixtureId = null;
+}
+
+function updateMoverFixtureContextMenuPasteState() {
+  const pasteBtn = document.querySelector('#moverFixtureCtxMenu [data-action="paste"]');
+  if (pasteBtn) pasteBtn.disabled = !moverPanTiltClipboard;
+}
+
+function showMoverFixtureContextMenu(clientX, clientY, fixtureId) {
+  const menu = document.getElementById('moverFixtureCtxMenu');
+  if (!menu) return;
+  _moverCtxTargetFixtureId = fixtureId;
+  updateMoverFixtureContextMenuPasteState();
+  menu.hidden = false;
+  const pad = 6;
+  const rect = menu.getBoundingClientRect();
+  let left = clientX;
+  let top = clientY;
+  if (left + rect.width > window.innerWidth - pad) left = window.innerWidth - rect.width - pad;
+  if (top + rect.height > window.innerHeight - pad) top = window.innerHeight - rect.height - pad;
+  menu.style.left = `${Math.max(pad, left)}px`;
+  menu.style.top = `${Math.max(pad, top)}px`;
+}
+
+(function initMoverFixtureContextMenu() {
+  const menu = document.getElementById('moverFixtureCtxMenu');
+  if (!menu) return;
+  menu.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-action]');
+    if (!btn || btn.disabled || _moverCtxTargetFixtureId == null) return;
+    const action = btn.dataset.action;
+    const fid = _moverCtxTargetFixtureId;
+    hideMoverFixtureContextMenu();
+    if (action === 'copy') copyMoverPanTiltFrom(fid);
+    else if (action === 'paste') pasteMoverPanTiltTo(fid);
+  });
+  document.addEventListener('click', (e) => {
+    if (!menu.hidden && !e.target.closest('#moverFixtureCtxMenu')) hideMoverFixtureContextMenu();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') hideMoverFixtureContextMenu();
+  });
+  window.addEventListener('scroll', hideMoverFixtureContextMenu, true);
+  window.addEventListener('resize', hideMoverFixtureContextMenu);
+})();
 
 async function setMoverPresetExcludeFromSequence(presetId, exclude) {
   const res = await fetch(`/api/mover-presets/${presetId}`, {
@@ -4189,7 +4250,41 @@ async function loadMoverConfig() {
   syncXYPadToFixture();
 }
 
+function syncMoverAxisLockUi() {
+  const pad = document.getElementById('moverXYPad');
+  const panBtn = document.getElementById('btnMoverLockPan');
+  const tiltBtn = document.getElementById('btnMoverLockTilt');
+  const panInp = document.getElementById('moverPanInput');
+  const tiltInp = document.getElementById('moverTiltInput');
+  if (panBtn) {
+    panBtn.setAttribute('aria-pressed', moverLockPan ? 'true' : 'false');
+    panBtn.textContent = moverLockPan ? 'Pan locked' : 'Lock pan';
+  }
+  if (tiltBtn) {
+    tiltBtn.setAttribute('aria-pressed', moverLockTilt ? 'true' : 'false');
+    tiltBtn.textContent = moverLockTilt ? 'Tilt locked' : 'Lock tilt';
+  }
+  if (pad) {
+    pad.classList.toggle('pad-lock-pan', moverLockPan);
+    pad.classList.toggle('pad-lock-tilt', moverLockTilt);
+  }
+  if (panInp) panInp.disabled = moverLockPan;
+  if (tiltInp) tiltInp.disabled = moverLockTilt;
+}
+
+function applyMoverAxisLocks(pan, tilt) {
+  const pos = moverSelectedFixture != null
+    ? (moverPositions[moverSelectedFixture] || { pan: 128, tilt: 128 })
+    : null;
+  if (pos) {
+    if (moverLockPan) pan = pos.pan;
+    if (moverLockTilt) tilt = pos.tilt;
+  }
+  return { pan, tilt };
+}
+
 function updateXYPad(pan, tilt) {
+  ({ pan, tilt } = applyMoverAxisLocks(pan, tilt));
   pan = Math.max(0, Math.min(255, Math.round(pan)));
   tilt = Math.max(0, Math.min(255, Math.round(tilt)));
   const pctX = (pan / 255) * 100;
@@ -4258,7 +4353,10 @@ function xyPadHandler(e) {
   else { clientX = e.clientX; clientY = e.clientY; }
   const x = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
   const y = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
-  updateXYPad(x * 255, y * 255);
+  const pos = moverPositions[moverSelectedFixture] || { pan: 128, tilt: 128 };
+  let pan = moverLockPan ? pos.pan : x * 255;
+  let tilt = moverLockTilt ? pos.tilt : y * 255;
+  updateXYPad(pan, tilt);
 }
 
 (function initXYPad() {
@@ -4289,10 +4387,14 @@ document.addEventListener('keydown', (e) => {
   let tilt = pos.tilt;
   let handled = false;
   switch (e.key) {
-    case 'ArrowLeft': pan -= step; handled = true; break;
-    case 'ArrowRight': pan += step; handled = true; break;
-    case 'ArrowUp': tilt -= step; handled = true; break;
-    case 'ArrowDown': tilt += step; handled = true; break;
+    case 'ArrowLeft':
+    case 'ArrowRight':
+      if (!moverLockPan) { pan += e.key === 'ArrowRight' ? step : -step; handled = true; }
+      break;
+    case 'ArrowUp':
+    case 'ArrowDown':
+      if (!moverLockTilt) { tilt += e.key === 'ArrowDown' ? step : -step; handled = true; }
+      break;
     default: break;
   }
   if (!handled) return;
@@ -4301,13 +4403,26 @@ document.addEventListener('keydown', (e) => {
 });
 
 document.getElementById('moverPanInput').addEventListener('change', () => {
+  if (moverLockPan) return;
   const pos = moverPositions[moverSelectedFixture] || { pan: 128, tilt: 128 };
   updateXYPad(+document.getElementById('moverPanInput').value, pos.tilt);
 });
 document.getElementById('moverTiltInput').addEventListener('change', () => {
+  if (moverLockTilt) return;
   const pos = moverPositions[moverSelectedFixture] || { pan: 128, tilt: 128 };
   updateXYPad(pos.pan, +document.getElementById('moverTiltInput').value);
 });
+
+document.getElementById('btnMoverLockPan')?.addEventListener('click', () => {
+  moverLockPan = !moverLockPan;
+  syncMoverAxisLockUi();
+});
+document.getElementById('btnMoverLockTilt')?.addEventListener('click', () => {
+  moverLockTilt = !moverLockTilt;
+  syncMoverAxisLockUi();
+});
+
+syncMoverAxisLockUi();
 
 function updateMoverActiveFixtureHint() {
   const nameEl = document.getElementById('moverActiveFixtureName');
@@ -4344,7 +4459,8 @@ function renderMoverFixtureTabs() {
     tab.className = 'mover-fix-tab'
       + (moverSelectedFixture === fix.id ? ' active' : '')
       + (isSelected ? ' selected' : '')
-      + (hasPos ? ' has-pos' : '');
+      + (hasPos ? ' has-pos' : '')
+      + (moverPanTiltClipboard && moverPanTiltClipboard.fixtureId === fix.id ? ' has-clipboard-src' : '');
     tab.innerHTML = `
       <span class="fix-tab-check">\u2713</span>
       <span class="fix-tab-name">${esc(fix.name)}</span>
@@ -4362,6 +4478,10 @@ function renderMoverFixtureTabs() {
         syncXYPadToFixture();
       }
       renderMoverFixtureTabs();
+    });
+    tab.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      showMoverFixtureContextMenu(e.clientX, e.clientY, fix.id);
     });
     container.appendChild(tab);
   }
@@ -4405,12 +4525,12 @@ document.getElementById('btnMoverSelectNone')?.addEventListener('click', () => {
   else moverMultiSelected = new Set();
   renderMoverFixtureTabs();
 });
-document.getElementById('btnMoverCopyToSelected')?.addEventListener('click', () => copyMoverActiveToSelected());
 document.getElementById('btnMoverApplySystemPos')?.addEventListener('click', () => {
   const sel = document.getElementById('moverQuickAim');
   if (!sel || !moverSelectedFixture) return;
-  const [pan, tilt] = sel.value.split(',').map((n) => +n);
-  updateXYPad(pan, tilt);
+  const [aimPan, aimTilt] = sel.value.split(',').map((n) => +n);
+  const pos = moverPositions[moverSelectedFixture] || { pan: 128, tilt: 128 };
+  updateXYPad(moverLockPan ? pos.pan : aimPan, moverLockTilt ? pos.tilt : aimTilt);
 });
 
 document.getElementById('btnTestMoverPos').addEventListener('click', () => {

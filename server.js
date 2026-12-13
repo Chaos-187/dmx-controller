@@ -169,7 +169,7 @@ for (let d = 1; d <= 4; d++) {
     filename: '',
     soundswitch_id: '',
     genre: '',
-    level: 0,
+    level: 1,
     time: 0,
     beatpos: 0,
     firstbeat: 0,
@@ -5790,9 +5790,18 @@ function getDeckCrossfaderWeight(deckNum) {
   return Math.max(0, Math.min(1, cf));
 }
 
+/** Deck channel fader 0–1 from OS2L/DJ provider; default 100% until first update after boot. */
+function deckVolumeFaderLevel(deckNum) {
+  const raw = state.decks[deckNum]?.level;
+  if (raw === undefined || raw === null || raw === '') return 1;
+  const n = parseFloat(raw);
+  if (!Number.isFinite(n)) return 1;
+  return Math.max(0, Math.min(1, n));
+}
+
 /** 0–1 score for which deck should own shared rig output (higher wins). */
 function scoreDeckForSequenceMix(deckNum) {
-  const fader = Math.max(0, Math.min(1, parseFloat(state.decks[deckNum]?.level) || 0));
+  const fader = deckVolumeFaderLevel(deckNum);
   if (deckNum !== 1 && deckNum !== 2) return fader > 0.001 ? fader : 1;
 
   const cfMode = _cachedMixerConfig.crossfaderMode || 'gate';
@@ -5837,8 +5846,8 @@ function pickDominantSequenceDeckRaw(playing) {
       bestDeck = d;
       bestScore = score;
     } else if (Math.abs(score - bestScore) <= 0.0001) {
-      const lv = parseFloat(state.decks[d]?.level) || 0;
-      const bestLv = parseFloat(state.decks[bestDeck]?.level) || 0;
+      const lv = deckVolumeFaderLevel(d);
+      const bestLv = deckVolumeFaderLevel(bestDeck);
       if (lv > bestLv + 0.0001) {
         bestDeck = d;
         bestScore = score;
@@ -6947,7 +6956,7 @@ function processSequenceAtTime(deckNum, timeMs, opts = {}) {
 
   // ── Deck fader dimmer: scale output by deck volume fader ──
   const deckLevel = _cachedMixerConfig.deckFaderDimmer
-    ? Math.max(0, Math.min(1, parseFloat(state.decks[deckNum]?.level) || 0))
+    ? deckVolumeFaderLevel(deckNum)
     : 1;
 
   // Find all active cues at this time position

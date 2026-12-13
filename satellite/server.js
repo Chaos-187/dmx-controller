@@ -475,7 +475,7 @@ function getDeckCount() {
 function createEmptyDeck() {
   return {
     filepath: '', filename: '', genre: '', bpm: 0, beatpos: 0,
-    firstbeat: 0, time: 0, play: 0, loop: 0, track_id: null,
+    firstbeat: 0, time: 0, play: 0, loop: 0, level: 1, track_id: null,
     hub_status: 'idle',
     hub_error: null,
     hub_track_id: null,

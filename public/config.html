@@ -817,7 +817,7 @@
     <div class="config-sub-page" id="cfgpage-movers">
       <div class="config-section">
         <h3><span class="section-icon">&#10146;</span> Motion Presets</h3>
-        <p class="config-desc mover-config-desc">Saved pan/tilt positions for movers. Active tab = XY pad. Ctrl+click tabs to multi-select. Save stores <em>selected</em> fixtures only. Use <strong>Exclude from sequences</strong> for manual/Companion-only positions (auto-generate will skip them).</p>
+        <p class="config-desc mover-config-desc">Saved pan/tilt positions for movers. Active tab = XY pad. Ctrl+click tabs to multi-select. <strong>Right-click</strong> a fixture tab to copy pan/tilt, then right-click another to paste. Save stores <em>selected</em> fixtures only.</p>
         <div class="mover-editor-layout">
           <div class="mover-editor-pane">
             <div class="mover-editor-compact">
@@ -826,7 +826,6 @@
                 <div class="mover-fixture-toolbar">
                   <button type="button" class="btn btn-secondary btn-sm" id="btnMoverSelectAll">All</button>
                   <button type="button" class="btn btn-secondary btn-sm" id="btnMoverSelectNone">None</button>
-                  <button type="button" class="btn btn-secondary btn-sm" id="btnMoverCopyToSelected" title="Copy active pan/tilt to other selected">Copy →</button>
                   <select id="moverQuickAim" class="mover-quick-aim-select" title="Quick aim active fixture">
                     <option value="128,128">Centre</option>
                     <option value="128,0">Up</option>
@@ -839,32 +838,38 @@
                 </div>
                 <div class="mover-fixture-tabs" id="moverFixtureTabs"></div>
               </div>
-              <div class="mover-editor-fields">
-                <div class="form-row mover-pan-tilt-row">
-                  <div class="form-group"><label>Pan</label><input type="number" id="moverPanInput" min="0" max="255" value="128"></div>
-                  <div class="form-group"><label>Tilt</label><input type="number" id="moverTiltInput" min="0" max="255" value="128"></div>
+              <div class="mover-editor-body">
+                <div class="mover-editor-pad-stack xy-pad-container">
+                  <div class="mover-xy-pad" id="moverXYPad" tabindex="0" title="Drag — arrow keys pan/tilt (Shift = 1). Lock an axis to adjust only pan or tilt.">
+                    <div class="xy-grid"></div>
+                    <div id="xyCrossH"></div>
+                    <div id="xyCrossV"></div>
+                    <div id="xyDot"></div>
+                  </div>
+                  <div class="xy-pad-values">
+                    <span>P <span id="xyPanVal">128</span></span>
+                    <span>T <span id="xyTiltVal">128</span></span>
+                  </div>
+                  <div class="mover-pad-locks">
+                    <button type="button" class="btn btn-secondary btn-sm mover-lock-btn" id="btnMoverLockPan" aria-pressed="false" title="Drag pad adjusts tilt only">Lock pan</button>
+                    <button type="button" class="btn btn-secondary btn-sm mover-lock-btn" id="btnMoverLockTilt" aria-pressed="false" title="Drag pad adjusts pan only">Lock tilt</button>
+                  </div>
                 </div>
-                <div class="mover-save-row">
-                  <input type="text" id="moverPresetName" placeholder="Preset name">
-                  <input type="hidden" id="moverPresetEditId" value="">
-                  <label class="mover-exclude-seq-label" title="Auto-generated sequences will not use this preset">
-                    <input type="checkbox" id="moverExcludeFromSequence" style="accent-color:var(--accent)"> Exclude from sequences
-                  </label>
-                  <button class="btn btn-primary btn-sm" id="btnSaveMoverPreset">Save</button>
-                  <button class="btn btn-secondary btn-sm" id="btnTestMoverPos">Test</button>
-                  <button class="btn btn-secondary btn-sm" id="btnCancelMoverEdit" style="display:none">Cancel</button>
-                </div>
-              </div>
-              <div class="mover-editor-pad-stack xy-pad-container">
-                <div class="mover-xy-pad" id="moverXYPad" tabindex="0" title="Drag — arrow keys pan/tilt (Shift = 1)">
-                  <div class="xy-grid"></div>
-                  <div id="xyCrossH"></div>
-                  <div id="xyCrossV"></div>
-                  <div id="xyDot"></div>
-                </div>
-                <div class="xy-pad-values">
-                  <span>P <span id="xyPanVal">128</span></span>
-                  <span>T <span id="xyTiltVal">128</span></span>
+                <div class="mover-editor-fields">
+                  <div class="form-row mover-pan-tilt-row">
+                    <div class="form-group"><label>Pan</label><input type="number" id="moverPanInput" min="0" max="255" value="128"></div>
+                    <div class="form-group"><label>Tilt</label><input type="number" id="moverTiltInput" min="0" max="255" value="128"></div>
+                  </div>
+                  <div class="mover-save-row">
+                    <input type="text" id="moverPresetName" placeholder="Preset name">
+                    <input type="hidden" id="moverPresetEditId" value="">
+                    <label class="mover-exclude-seq-label" title="Auto-generated sequences will not use this preset">
+                      <input type="checkbox" id="moverExcludeFromSequence" style="accent-color:var(--accent)"> Exclude from sequences
+                    </label>
+                    <button class="btn btn-primary btn-sm" id="btnSaveMoverPreset">Save</button>
+                    <button class="btn btn-secondary btn-sm" id="btnTestMoverPos">Test</button>
+                    <button class="btn btn-secondary btn-sm" id="btnCancelMoverEdit" style="display:none">Cancel</button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -2095,6 +2100,11 @@
       <button type="button" class="btn btn-primary" id="expPluginModalSave">Save settings</button>
     </div>
   </div>
+</div>
+
+<div id="moverFixtureCtxMenu" class="mover-fixture-ctx" role="menu" hidden>
+  <button type="button" class="mover-fixture-ctx-item" data-action="copy" role="menuitem">Copy pan/tilt</button>
+  <button type="button" class="mover-fixture-ctx-item" data-action="paste" role="menuitem" disabled>Paste pan/tilt</button>
 </div>
 
 <!-- ══════ Footer ══════ -->

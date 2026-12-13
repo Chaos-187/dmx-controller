@@ -3859,7 +3859,9 @@ function updateState(state) {
     const fbSecs = fbRaw > 60 ? fbRaw / 1000 : fbRaw;
     document.getElementById(`firstbeat-${d}`).textContent = fbSecs > 0 ? fbSecs.toFixed(3)+'s' : '-';
 
-    const lvl = ((dk.level||0)*100).toFixed(0);
+    const lvlNum = (dk.level !== undefined && dk.level !== null && dk.level !== '')
+      ? parseFloat(dk.level) : 1;
+    const lvl = ((Number.isFinite(lvlNum) ? lvlNum : 1) * 100).toFixed(0);
     document.getElementById(`level-${d}`).style.width = `${lvl}%`;
     document.getElementById(`level-val-${d}`).textContent = `${lvl}%`;
 
