@@ -1014,7 +1014,7 @@ function sendColorToDmx(red, green, blue, white, group_id, activate, onlyFixture
       const colorMap = { red, green, blue, white };
       if (colorMap[ch.type] !== undefined) {
         let val = activate ? colorMap[ch.type] : 0;
-        if (activate && !fixHasDimmer) {
+        if (activate) {
           val = applyTouchDimmerChain(val, fix, ch.type);
         }
         if (activate && val > 0) fixtureHasLight = true;

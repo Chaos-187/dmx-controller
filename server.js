@@ -3176,8 +3176,12 @@ function persistStrobeFixtureOverrides() {
 }
 
 /** Push one group's dimmer level to fixture dimmer channels (idle / non-sequence). */
-function applyGroupDimmerLevelToDmx(groupId, val) {
-  if (!dmxOutputEnabled || isAnySequencePlaying()) return;
+function applyGroupDimmerLevelToDmx(groupId, val, opts = {}) {
+  if (!dmxOutputEnabled) return;
+  if (isAnySequencePlaying()) {
+    nudgeActiveSequenceFrames();
+    return;
+  }
   const channelUpdates = {};
   for (const fix of getFixtureChannelMapCached()) {
     if (!(fix.group_ids || []).includes(groupId)) continue;
@@ -3185,6 +3189,7 @@ function applyGroupDimmerLevelToDmx(groupId, val) {
     const u = fix.universe;
     if (!channelUpdates[u]) channelUpdates[u] = [];
     for (const ch of fix.channels) {
+      if (ch.cell) continue;
       if (ch.type === 'dimmer') {
         channelUpdates[u].push({ ch: ch.dmx_address, val: applyTouchDimmerChain(255, fix, 'dimmer') });
       }
@@ -3194,9 +3199,25 @@ function applyGroupDimmerLevelToDmx(groupId, val) {
     artnetServer.setChannels(+u, channels);
     dmxUsbServer.setChannels(+u, channels);
   }
-  // Re-apply live color so RGB-only fixtures pick up the new group level
+  if (opts.refresh !== false) {
+    refreshTouchSubmastersIdleOutput(groupId);
+  }
+}
+
+/** After touch master/group dimmer change while idle — scenes, latched color, QA effects. */
+function refreshTouchSubmastersIdleOutput(groupIdForColorRefresh) {
+  if (!dmxOutputEnabled || isAnySequencePlaying()) return;
+  if (activeStaticScene) {
+    processSceneEffects(activeStaticScene, sceneEffectStartTime || Date.now());
+    return;
+  }
+  try {
+    midiController.reapplyActiveColorOverrideToDmx();
+  } catch (e) {
+    console.warn('[TOUCH] Could not reapply color after submaster change:', e.message);
+  }
   const ov = touchOverrides.activeColorOverride;
-  if (ov && !isAnySequencePlaying()) {
+  if (ov && (!groupIdForColorRefresh || !ov.group_id || ov.group_id === groupIdForColorRefresh)) {
     midiController.triggerAction('color', {
       red: ov.red || 0, green: ov.green || 0, blue: ov.blue || 0, white: ov.white || 0,
       group_id: ov.group_id,
@@ -3204,9 +3225,19 @@ function applyGroupDimmerLevelToDmx(groupId, val) {
   }
 }
 
+function refreshTouchSubmastersOnDmx() {
+  if (!dmxOutputEnabled) return;
+  if (isAnySequencePlaying()) {
+    nudgeActiveSequenceFrames();
+    return;
+  }
+  applyAllPersistedGroupDimmersToDmx();
+  refreshTouchSubmastersIdleOutput();
+}
+
 function applyAllPersistedGroupDimmersToDmx() {
   for (const [gid, val] of Object.entries(touchOverrides.groupDimmers)) {
-    applyGroupDimmerLevelToDmx(+gid, val);
+    applyGroupDimmerLevelToDmx(+gid, val, { refresh: false });
   }
 }
 
@@ -3476,6 +3507,7 @@ app.post('/api/touch/master-dimmer', (req, res) => {
   const val = Math.max(0, Math.min(255, Math.round(+req.body.value || 0)));
   touchOverrides.masterDimmer = val;
   broadcast({ type: 'masterDimmer', value: val });
+  refreshTouchSubmastersOnDmx();
   res.json({ ok: true, masterDimmer: val });
 });
 
@@ -5104,6 +5136,7 @@ app.use('/api/hub', hubRoutes.router);
 
 let activeStaticScene = null;    // The currently active scene object (with entries)
 let sceneEffectTimer = null;     // Interval for processing scene effects
+let sceneEffectStartTime = null;
 
 /**
  * Activate a static scene — sends static channel values and starts
@@ -5124,11 +5157,11 @@ function activateScene(sceneId) {
   // If any entries have effects, start the effect tick loop
   const hasEffects = scene.entries.some(e => e.effect_id);
   if (hasEffects) {
-    const startTime = Date.now();
+    sceneEffectStartTime = Date.now();
     sceneEffectTimer = setInterval(() => {
       if (!dmxOutputEnabled || !activeStaticScene) return;
       if (touchOverrides.blackoutHold || touchOverrides.fullOnHold) return;
-      processSceneEffects(activeStaticScene, startTime);
+      processSceneEffects(activeStaticScene, sceneEffectStartTime);
     }, 10); // ~100 Hz
     console.log(`[SCENE] Started effect loop for scene "${scene.name}"`);
   }
@@ -5145,6 +5178,7 @@ function deactivateScene() {
     clearInterval(sceneEffectTimer);
     sceneEffectTimer = null;
   }
+  sceneEffectStartTime = null;
   if (activeStaticScene) {
     // Blackout all fixtures used by the scene
     blackoutSceneFixtures(activeStaticScene);
@@ -6719,10 +6753,34 @@ function applyGroupDimmerToDimmerValue(value, fixMap) {
   return Math.max(0, Math.min(255, Math.round(value * s)));
 }
 
+/**
+ * Fixtures whose dimmer does not multiply RGB in hardware (typical LED pars/bars).
+ * Touch group + master submasters must scale colour channels in software.
+ */
+function rgbNeedsSoftwareTouchDim(fixMap) {
+  if (!fixMap) return false;
+  const cat = String(fixMap.category || '');
+  const hasMasterRgb = fixMap.channels.some(
+    (c) => !c.cell && ['red', 'green', 'blue', 'white'].includes(c.type),
+  );
+  if (!hasMasterRgb) return false;
+  if (cat === 'par' || cat === 'led_bar' || cat === 'multi_cell' || cat === 'pixel_tape') {
+    return true;
+  }
+  const hasGlobalDimmer = fixMap.channels.some((c) => c.type === 'dimmer' && !c.cell);
+  return !hasGlobalDimmer;
+}
+
 /** Group submaster + master dimmer for live effects (touch QA, scenes, MIDI/OS2L). */
 function applyTouchDimmerChain(value, fixMap, channelType) {
-  const fixHasDimmer = fixMap.channels.some(c => c.type === 'dimmer');
-  if (fixHasDimmer) {
+  if (!DIMMABLE_CHANNELS.has(channelType)) return value;
+  if (rgbNeedsSoftwareTouchDim(fixMap)) {
+    if (channelType === 'dimmer') return value;
+    value = applyGroupDimmerToDimmerValue(value, fixMap);
+    return applyMasterDimmer(value, channelType);
+  }
+  const hasGlobalDimmer = fixMap.channels.some((c) => c.type === 'dimmer' && !c.cell);
+  if (hasGlobalDimmer) {
     if (channelType === 'dimmer') {
       value = applyGroupDimmerToDimmerValue(value, fixMap);
       return applyMasterDimmer(value, channelType);
@@ -6912,8 +6970,10 @@ function ensureMulticellMasterDimmer(channelUpdates, activeCues, allFixtures) {
     if (!channelUpdates[u]) channelUpdates[u] = {};
     if (channelUpdates[u][dimmerCh.dmx_address] !== undefined) continue;
     let val = mapValueToRange(255, dimmerCh, 'dimmer');
-    val = applyGroupDimmerToDimmerValue(val, fixMap);
-    val = applyMasterDimmer(val, 'dimmer');
+    if (!rgbNeedsSoftwareTouchDim(fixMap)) {
+      val = applyGroupDimmerToDimmerValue(val, fixMap);
+      val = applyMasterDimmer(val, 'dimmer');
+    }
     channelUpdates[u][dimmerCh.dmx_address] = applyInvert(val, dimmerCh);
   }
 }
@@ -7211,19 +7271,8 @@ function processSequenceAtTime(deckNum, timeMs, opts = {}) {
         if (deckLevel < 1 && DIMMABLE_CHANNELS.has(ch.type)) {
           finalValue = Math.round(finalValue * deckLevel);
         }
-        // Scale by master dimmer — for fixtures WITH a dimmer channel, only apply
-        // to the dimmer itself (the fixture hardware multiplies dimmer × RGB, so
-        // scaling RGB as well would double-dip). For RGB-only fixtures, apply to
-        // the colour channels directly since there's no other way to dim.
-        const fixHasDimmer = fixMap.channels.some(c => c.type === 'dimmer');
-        if (fixHasDimmer) {
-          if (ch.type === 'dimmer') {
-            finalValue = applyGroupDimmerToDimmerValue(finalValue, fixMap);
-            finalValue = applyMasterDimmer(finalValue, ch.type);
-          }
-          // RGB/white/amber/uv: do NOT scale — dimmer carries the master dim
-        } else {
-          finalValue = applyMasterDimmer(finalValue, ch.type);
+        if (DIMMABLE_CHANNELS.has(ch.type)) {
+          finalValue = applyTouchDimmerChain(finalValue, fixMap, ch.type);
         }
         // Map through channel sub-ranges (e.g. dimmer 0-255 → DMX 8-134)
         if (!skipRangeMap) {
@@ -7324,14 +7373,8 @@ function processSequenceAtTime(deckNum, timeMs, opts = {}) {
           if (deckLevel < 1 && DIMMABLE_CHANNELS.has(ch.type)) {
             finalValue = Math.round(finalValue * deckLevel);
           }
-          const fixHasDimmer = fixMap.channels.some(c => c.type === 'dimmer');
-          if (fixHasDimmer) {
-            if (ch.type === 'dimmer') {
-              finalValue = applyGroupDimmerToDimmerValue(finalValue, fixMap);
-              finalValue = applyMasterDimmer(finalValue, ch.type);
-            }
-          } else {
-            finalValue = applyMasterDimmer(finalValue, ch.type);
+          if (DIMMABLE_CHANNELS.has(ch.type)) {
+            finalValue = applyTouchDimmerChain(finalValue, fixMap, ch.type);
           }
           finalValue = mapValueToRange(finalValue, ch, ch.type);
           channelUpdates[universe][ch.dmx_address] = applyInvert(Math.max(0, Math.min(255, finalValue)), ch);
@@ -7380,12 +7423,11 @@ function applyTouchColorToFixture(channelUpdates, fix, { red = 0, green = 0, blu
   if (isFixtureDisabled(fix.id)) return;
   const u = fix.universe;
   if (!channelUpdates[u]) channelUpdates[u] = {};
-  const fixHasDimmer = fix.channels.some((c) => c.type === 'dimmer');
   for (const ch of fix.channels) {
     const colorMap = { red, green, blue, white };
     if (colorMap[ch.type] !== undefined) {
       let val = colorMap[ch.type];
-      if (!fixHasDimmer) val = applyMasterDimmer(val, ch.type);
+      val = applyTouchDimmerChain(val, fix, ch.type);
       val = mapValueToRange(Math.max(0, Math.min(255, Math.round(val))), ch, ch.type);
       channelUpdates[u][ch.dmx_address] = applyInvert(val, ch);
     } else if (ch.type === 'color_wheel' && fix.color_wheel_map?.length) {
@@ -7400,8 +7442,8 @@ function applyTouchColorToFixture(channelUpdates, fix, { red = 0, green = 0, blu
         if (dist < bestDist) { bestDist = dist; best = entry; }
       }
       channelUpdates[u][ch.dmx_address] = applyInvert(best ? best.dmx_start : 0, ch);
-    } else if (ch.type === 'dimmer') {
-      let val = applyGroupDimmerToDimmerValue(applyMasterDimmer(255, ch.type), fix);
+    } else if (ch.type === 'dimmer' && !ch.cell) {
+      let val = applyTouchDimmerChain(255, fix, 'dimmer');
       val = mapValueToRange(Math.max(0, Math.min(255, Math.round(val))), ch, ch.type);
       channelUpdates[u][ch.dmx_address] = applyInvert(val, ch);
     }
@@ -7516,13 +7558,11 @@ function applyActiveColorOverrideToUpdates(channelUpdates, fixturesWithFx) {
     if ((fix.cell_count || 0) > 0 && fixturesWithFx.has(fix.id)) continue;
     const u = fix.universe;
     if (!channelUpdates[u]) channelUpdates[u] = {};
-    const fixHasDimmer = fix.channels.some(c => c.type === 'dimmer');
-
     for (const ch of fix.channels) {
       const colorMap = { red, green, blue, white };
       if (colorMap[ch.type] !== undefined) {
         let val = colorMap[ch.type];
-        if (!fixHasDimmer) val = applyMasterDimmer(val, ch.type);
+        val = applyTouchDimmerChain(val, fix, ch.type);
         val = mapValueToRange(Math.max(0, Math.min(255, Math.round(val))), ch, ch.type);
         channelUpdates[u][ch.dmx_address] = applyInvert(val, ch);
       } else if (ch.type === 'color_wheel' && fix.color_wheel_map && fix.color_wheel_map.length) {
@@ -7536,8 +7576,8 @@ function applyActiveColorOverrideToUpdates(channelUpdates, fixturesWithFx) {
           if (dist < bestDist) { bestDist = dist; best = entry; }
         }
         channelUpdates[u][ch.dmx_address] = applyInvert(best ? best.dmx_start : 0, ch);
-      } else if (ch.type === 'dimmer') {
-        let val = applyGroupDimmerToDimmerValue(applyMasterDimmer(255, ch.type), fix);
+      } else if (ch.type === 'dimmer' && !ch.cell) {
+        let val = applyTouchDimmerChain(255, fix, 'dimmer');
         val = mapValueToRange(Math.max(0, Math.min(255, Math.round(val))), ch, ch.type);
         channelUpdates[u][ch.dmx_address] = applyInvert(val, ch);
       }
