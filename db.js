@@ -935,6 +935,14 @@ function init() {
 
   // Atomic Strobe — 4×12 cell grid per unit; paired units form one 4×24 wide matrix
   db.prepare("UPDATE fixture_types SET category = 'multi_cell' WHERE name = 'Generic Atomic LED Strobe' AND category != 'multi_cell'").run();
+  db.prepare(`
+    UPDATE fixture_types SET category = 'moving_head_wash'
+    WHERE category = 'moving_head'
+      AND (
+        LOWER(name) LIKE '%wash%'
+        OR LOWER(name) LIKE '%led%moving%head%'
+      )
+  `).run();
   migrateAtomicStrobeLayout();
   migrateAtomicStrobeModes();
 

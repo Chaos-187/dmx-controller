@@ -57,6 +57,14 @@ Additional gaps:
 - Pass `applyTouchDimmerChain` into `ensureShutterOpenInUpdates` / `ensureManualProgramChannelsForRgbOutput` when filling default dimmer.
 - Treat fixture category **`moving_head_wash`** like LED pars for software RGB submastering when the type has master RGB channels.
 
+### Follow-up: LED washes typed as `moving_head` (2025-12-13)
+
+**Symptom:** Deck **volume** fader dims washes; touch **group/master** does not.
+
+**Cause:** Types such as “LED Moving Head Wash 14ch” were stored as category **`moving_head`**, so submasters only scaled the **dimmer** channel. These fixtures behave like pars (RGB sets brightness); the deck fader scales RGB, which is why volume worked.
+
+**Fix:** `rgbNeedsSoftwareTouchDim()` treats **`moving_head`** with master RGB like LED washes (spots `moving_head_spot` and wheel-only movers unchanged). Optional type-name fallback (`wash` / `led` in the type name).
+
 ### Custom fixture types
 
 If a wash is typed as `custom` (or another category) but behaves like a par (dimmer does not multiply RGB), set category to **par**, **led_bar**, or **moving_head_wash**, or extend `rgbNeedsSoftwareTouchDim()` in `server.js`.

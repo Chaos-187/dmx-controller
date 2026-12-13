@@ -654,9 +654,9 @@ const touchOverrides = {
 | Fixture kind | Group + master applied on |
 |--------------|----------------------------|
 | Moving heads / spots with dimmer × RGB in hardware | `dimmer` only (avoid double-dipping RGB) |
-| `par`, `led_bar`, `multi_cell`, `pixel_tape`, `moving_head_wash` | RGB/W (and amber/uv); global dimmer stays at full |
+| `par`, `led_bar`, `multi_cell`, `pixel_tape`, `moving_head_wash`, `moving_head` with master RGB | RGB/W (and amber/uv); global dimmer stays at full |
 | RGB-only (no global dimmer) | RGB/W directly |
-| `moving_head` / `moving_head_spot` (hardware dimmer × RGB) | `dimmer` only |
+| `moving_head_spot` / wheel-only movers (no master RGB) | `dimmer` only |
 
 Used in: `processSequenceAtTime()`, static scene effects (`processSceneEffects`), QA effect loop, MIDI/touch colour (`sendColorToDmx`), and colour override overlays.
 

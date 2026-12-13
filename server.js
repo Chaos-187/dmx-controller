@@ -6754,8 +6754,8 @@ function applyGroupDimmerToDimmerValue(value, fixMap) {
 }
 
 /**
- * Fixtures whose dimmer does not multiply RGB in hardware (typical LED pars/bars).
- * Touch group + master submasters must scale colour channels in software.
+ * Fixtures whose dimmer does not multiply RGB in hardware (typical LED pars/bars/washes).
+ * Touch group + master submasters must scale colour channels in software (same idea as deck volume).
  */
 function rgbNeedsSoftwareTouchDim(fixMap) {
   if (!fixMap) return false;
@@ -6764,12 +6764,16 @@ function rgbNeedsSoftwareTouchDim(fixMap) {
     (c) => !c.cell && ['red', 'green', 'blue', 'white'].includes(c.type),
   );
   if (!hasMasterRgb) return false;
+  // Discharge spots / color-wheel movers: submaster on dimmer only
+  if (cat === 'moving_head_spot') return false;
   if (
     cat === 'par' || cat === 'led_bar' || cat === 'multi_cell' || cat === 'pixel_tape'
-    || cat === 'moving_head_wash'
+    || cat === 'moving_head_wash' || cat === 'moving_head'
   ) {
     return true;
   }
+  const typeName = String(fixMap.type_name || '').toLowerCase();
+  if (/\bwash\b/.test(typeName) || /\bled\b/.test(typeName)) return true;
   const hasGlobalDimmer = fixMap.channels.some((c) => c.type === 'dimmer' && !c.cell);
   return !hasGlobalDimmer;
 }
