@@ -207,6 +207,15 @@ function mkStopFxButton() {
   });
 }
 
+function mkStopMirrorFxButton() {
+  return mkButton({
+    text: 'STOP\nMIRROR',
+    bgcolor: 0x455a64,
+    color: 0xffffff,
+    down: [mkAction('stop_effects', { slot: 'mirror' })],
+  });
+}
+
 /** Colors page nav: switch between push/release and tap-toggle for color keys. */
 function mkColorModeToggleButton() {
   return mkButton({
@@ -254,9 +263,7 @@ function addNavBar(controls, cols, rows, pageMap, currentPageName, navSection) {
 
   placeControl(controls, navRow, 1, currentPageName === 'Colors'
     ? mkColorModeToggleButton()
-    : currentPageName === 'Mirror FX'
-      ? mkMirrorSpinBlockButton()
-      : mkStopFxButton());
+    : mkStopFxButton());
 
   if (!onHome) {
     const shortcuts = [
@@ -535,9 +542,12 @@ function buildEffectPage(name, pageNum, midiMappings, effects, cols, rows, pageM
   const maxItems = cols * contentRows;
   // Always build from live effects — Stream Deck grid layout != APC 8×8 MIDI note order,
   // and MIDI mappings often carry stale effect IDs after DB re-seed.
-  const items = effectsForPage(name, effects).slice(0, maxItems).map(mkEffectButton);
+  let items = effectsForPage(name, effects).map(mkEffectButton);
+  if (name === 'Mirror FX') {
+    items = [mkStopMirrorFxButton(), mkMirrorSpinBlockButton(), ...items];
+  }
   const controls = {};
-  fillGrid(controls, cols, contentRows, items);
+  fillGrid(controls, cols, contentRows, items.slice(0, maxItems));
   addNavBar(controls, cols, rows, pageMap, name);
   return mkPage(name, controls, cols, rows);
 }

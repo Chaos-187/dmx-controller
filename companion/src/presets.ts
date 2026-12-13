@@ -15,6 +15,13 @@ export function UpdatePresets(self: ModuleInstance): void {
 					type: 'simple',
 					presets: ['blackout', 'dmx_output', 'stop_fx', 'scene_off'],
 				},
+				{
+					id: 'mirror',
+					name: 'Mirror Ball',
+					description: 'Stop mirror-ball QA effects started from Companion',
+					type: 'simple',
+					presets: ['stop_mirror_fx'],
+				},
 			],
 		},
 	]
@@ -69,7 +76,30 @@ export function UpdatePresets(self: ModuleInstance): void {
 				bgcolor: 0x333333,
 				show_topbar: false,
 			},
-			steps: [],
+			steps: [
+				{
+					down: [{ actionId: 'stop_effects', options: { slot: 'all' } }],
+					up: [],
+				},
+			],
+			feedbacks: [],
+		},
+		stop_mirror_fx: {
+			type: 'simple',
+			name: 'Stop Mirror FX',
+			style: {
+				text: 'STOP\nMIRROR',
+				size: '14',
+				color: 0xffffff,
+				bgcolor: 0x455a64,
+				show_topbar: false,
+			},
+			steps: [
+				{
+					down: [{ actionId: 'stop_effects', options: { slot: 'mirror' } }],
+					up: [],
+				},
+			],
 			feedbacks: [],
 		},
 		scene_off: {
