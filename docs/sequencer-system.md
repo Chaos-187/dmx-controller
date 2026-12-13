@@ -634,13 +634,32 @@ Applied to every resolved value before sending to hardware:
 const touchOverrides = {
   disabledFixtures: new Set(),       // fixture IDs to skip entirely
   blackoutHold: false,               // suppress all sequence output
-  masterDimmer: 255,                 // global 0-255 brightness scale
+  masterDimmer: 255,                 // global 0-255 brightness scale (touch / MIDI)
+  groupDimmers: { /* groupId: 0-255 */ }, // per-group submasters (persisted)
   effectSpeed: 1.0,                  // 0.1-3.0 multiplier on effect progress
   os2lOverrideFixtures: new Set(),   // fixtures currently controlled by OS2L button
   colorOverrideFixtures: new Set(),  // fixtures with color overridden from touch UI
   movementOverrideFixtures: new Set() // fixtures with movement overridden from touch UI
 };
 ```
+
+### Touch submasters (master and group dimmers)
+
+**API:** `POST /api/touch/master-dimmer`, `POST /api/touch/group-dimmer` — see [api.md](./api.md#touch-submasters-master-and-group-dimmers).
+
+**Engine:** `applyTouchDimmerChain(value, fixMap, channelType)` applies **group** scale (`groupDimmers`, product across all groups a fixture belongs to) then **master** (`masterDimmer`) on dimmable channel types.
+
+**Hardware vs software dimming** (`rgbNeedsSoftwareTouchDim`):
+
+| Fixture kind | Group + master applied on |
+|--------------|----------------------------|
+| Moving heads / spots with dimmer × RGB in hardware | `dimmer` only (avoid double-dipping RGB) |
+| `par`, `led_bar`, `multi_cell`, `pixel_tape` | RGB/W (and amber/uv); global dimmer stays at full |
+| RGB-only (no global dimmer) | RGB/W directly |
+
+Used in: `processSequenceAtTime()`, static scene effects (`processSceneEffects`), QA effect loop, MIDI/touch colour (`sendColorToDmx`), and colour override overlays.
+
+**Regression (2025-12-13):** LED washes stopped responding to touch group/master dimmers when logic assumed all dimmer channels multiply RGB. Fixed — details in [regressions.md](./regressions.md).
 
 ---
 
@@ -1019,8 +1038,8 @@ Key broadcast messages:
   │         ├── For each cue:                                    │
   │         │    ├── Resolve channel values (static/fade/        │
   │         │    │   strobe/effect/movement)                     │
-  │         │    ├── Apply deckLevel dimmer                      │
-  │         │    ├── Apply masterDimmer (smart)                  │
+  │         │    ├── Apply deckLevel / crossfader                │
+  │         │    ├── applyTouchDimmerChain (group + master)      │
   │         │    ├── mapValueToRange()                           │
   │         │    └── applyInvert()                               │
   │         │                                                    │
@@ -1037,6 +1056,11 @@ Key broadcast messages:
 ---
 
 ## Recent Additions
+
+### Touch submasters — LED wash regression fix (2025-12-13)
+- **`applyTouchDimmerChain` / `rgbNeedsSoftwareTouchDim`** in `server.js` — correct group + master dimming for pars/bars vs mover hardware multiply
+- **Master dimmer API** refreshes DMX; group/master changes nudge sequence playback when active
+- **Doc**: [regressions.md](./regressions.md)
 
 ### Per-Fixture Intensity Curves
 - **Config**: `gen_fixture_intensity` — 4 roles (par, mover, led_bar, color_wheel) × 8 section types

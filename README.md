@@ -328,7 +328,8 @@ dmx-controller/
 │   └── src/               # TypeScript source
 ├── docs/
 │   ├── api.md             # REST + WebSocket API reference
-│   └── companion.md       # Stream Deck / Companion integration
+│   ├── companion.md       # Stream Deck / Companion integration
+│   └── regressions.md     # Regression log (for release notes)
 ├── package.json
 └── public/
     ├── index.html          # Single-page web UI (HTML + CSS + JS)

@@ -143,3 +143,11 @@ Upload the zip to a new GitHub Release with tag `v1.3.0`.
 - Tag must be `vMAJOR.MINOR.PATCH` (e.g. `v1.3.0`)
 - `package.json` `version` must match the tag without the `v`
 - CI fails if they do not match
+
+## Release notes and regressions
+
+When preparing a release, check **[regressions.md](./regressions.md)** for show-critical fixes that should appear in the GitHub Release description (not only in git history). Copy the summary and verification steps for any entry whose status matches the version you are shipping.
+
+Example release bullet:
+
+> **Fix:** Touch group and master dimmers again dim LED washes (pars/bars). See [docs/regressions.md](regressions.md).

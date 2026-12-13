@@ -26,6 +26,7 @@ All request/response bodies are JSON. Set `Content-Type: application/json` for P
 - [Sequence Cues](#sequence-cues)
 - [Auto-Generate Sequence](#auto-generate-sequence)
 - [WebSocket](#websocket)
+- [Touch submasters (master and group dimmers)](#touch-submasters-master-and-group-dimmers)
 - [External Control (Companion)](#external-control-companion)
 
 ---
@@ -1152,6 +1153,34 @@ Connect to the WebSocket server at `ws://localhost`.
 
 ---
 
+## Touch submasters (master and group dimmers)
+
+Touch **master** and per-**group** dimmers scale live output from sequences, scenes, QA effects, and latched touch/MIDI colour. Levels are `0–255` (255 = full).
+
+### Endpoints
+
+| Method | Endpoint | Body | DMX refresh |
+|--------|----------|------|-------------|
+| `POST` | `/api/touch/master-dimmer` | `{ "value": 0-255 }` | Yes — nudges sequence if playing; otherwise refreshes idle output |
+| `POST` | `/api/touch/group-dimmer` | `{ "groupId": number, "value": 0-255 }` | Same; group levels are persisted across hub restarts |
+
+WebSocket broadcast: `{ "type": "masterDimmer", "value": number }`, `{ "type": "groupDimmer", "group_id": number, "value": number }`.
+
+### How dimming is applied
+
+The hub uses **`applyTouchDimmerChain`** so group submasters (product of all groups the fixture is in) and master dimmer combine consistently:
+
+- **Moving heads / washes with true hardware dimmer × RGB:** only the **dimmer** channel is scaled (RGB DMX left unchanged).
+- **LED pars, bars, multicell, pixel tape:** **red/green/blue/white** (and amber/uv) are scaled in software; the global dimmer channel is not used as the submaster (typically held at full).
+
+Fixture type **category** drives this (`par`, `led_bar`, `multi_cell`, `pixel_tape`, or RGB without a global dimmer). Custom types that behave like pars should use category **par** or **led_bar**.
+
+### Regression note
+
+A prior release treated all fixtures with a dimmer channel as hardware-multiply units, so **LED washes did not dim** from touch group/master controls. Restored behaviour is documented in [regressions.md](./regressions.md).
+
+---
+
 ## External Control (Companion)
 
 The recommended way to control the DMX Controller from an **Elgato Stream Deck** is the included **Bitfocus Companion module** in the [`companion/`](../companion/) directory.
@@ -1166,6 +1195,7 @@ See **[companion.md](./companion.md)** for installation, Stream Deck layout tips
 | `GET` / `POST` | `/api/dmx/output` | Read / set global output |
 | `POST` | `/api/touch/blackout-hold` | `{ "active": true \| false }` |
 | `POST` | `/api/touch/master-dimmer` | `{ "value": 0-255 }` |
+| `POST` | `/api/touch/group-dimmer` | `{ "groupId", "value": 0-255 }` |
 | `POST` | `/api/touch/effect-speed` | `{ "value": 0.1-3.0 }` |
 | `GET` | `/api/scenes` | List scenes |
 | `GET` | `/api/scenes/active` | `{ "activeSceneId": number \| null }` |

@@ -255,6 +255,7 @@ The module calls the same REST and WebSocket APIs documented in [api.md](./api.m
 | `GET` / `POST` | `/api/dmx/output` | Output state / toggle |
 | `POST` | `/api/touch/blackout-hold` | Blackout `{ "active": true/false }` |
 | `POST` | `/api/touch/master-dimmer` | `{ "value": 0-255 }` |
+| `POST` | `/api/touch/group-dimmer` | `{ "groupId", "value": 0-255 }` (touch UI; same engine as MIDI group faders) |
 | `POST` | `/api/touch/effect-speed` | `{ "value": 0.1-3.0 }` |
 | `GET` | `/api/scenes` | Scene list |
 | `GET` | `/api/scenes/active` | Active scene ID |

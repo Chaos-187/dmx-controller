@@ -3021,7 +3021,7 @@ const touchOverrides = {
   blackoutHold: false,           // true while blackout is held (OS2L or touch)
   masterDimmer: 255,             // 0-255 master dimmer level (scales all intensity/color output)
   effectSpeed: 1.0,              // master effect speed multiplier (0.1 – 3.0)
-  /** Per-group submaster 0–255 (MIDI/touch). Missing key = full (255). Multiplied on dimmer channels during playback. */
+  /** Per-group submaster 0–255 (MIDI/touch). Missing key = full (255). Applied via applyTouchDimmerChain (see docs/regressions.md). */
   groupDimmers: {},
   /** Per-group strobe speed 0–255; missing = use global strobe_speed. */
   strobeGroupSpeeds: {},
