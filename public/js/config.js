@@ -2228,7 +2228,10 @@ window.openTouchActionModal = function(id) {
   const sceneSel = document.getElementById('taScene');
   sceneSel.innerHTML = _taScenes.map(s => '<option value="' + s.id + '"' + (data.scene_id === s.id ? ' selected' : '') + '>' + esc(s.name) + '</option>').join('');
   const moverSel = document.getElementById('taMoverPreset');
-  moverSel.innerHTML = _taMoverPresets.map((p, i) => '<option value="' + i + '"' + (data.preset_index === i ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('');
+  moverSel.replaceChildren(..._taMoverPresets.map((p, i) => new Option(
+    (p.source_preset_id ? 'Look: ' : '') + p.name, String(i), false,
+    data.preset_id != null ? data.preset_id === p.id : data.preset_index === i,
+  )));
   updateTaFieldVisibility();
   modal.classList.add('open');
 };
@@ -2255,8 +2258,13 @@ document.getElementById('btnSaveTouchAction').addEventListener('click', async ()
       action_data = { action: document.getElementById('taQuickAction').value }; break;
     case 'scene':
       action_data = { scene_id: +document.getElementById('taScene').value }; break;
-    case 'mover_preset':
-      action_data = { preset_index: +document.getElementById('taMoverPreset').value }; break;
+    case 'mover_preset': {
+      const index = +document.getElementById('taMoverPreset').value;
+      const preset = _taMoverPresets[index];
+      if (!preset) return alert('Select a motion preset or look.');
+      action_data = { preset_id: preset.id, preset_index: index };
+      break;
+    }
     case 'master_dimmer':
       action_data = { value: +document.getElementById('taDimmerValue').value }; break;
   }
@@ -4231,7 +4239,9 @@ function renderSeqMotionPresetList() {
 }
 
 async function loadMoverConfig() {
-  try { moverPresets = await fetch('/api/mover-presets').then(r => r.json()); } catch { moverPresets = []; }
+  let allPresets = [];
+  try { allPresets = await fetch('/api/mover-presets').then(r => r.json()); } catch { /* offline */ }
+  moverPresets = allPresets.filter(p => p.source_preset_id == null);
   try {
     const map = await fetch('/api/fixture-channel-map').then(r => r.json());
     if (!qaChannelMap.length) qaChannelMap = map;
@@ -4239,6 +4249,7 @@ async function loadMoverConfig() {
       f.channels.some(ch => ch.type === 'pan' || ch.type === 'tilt' || ch.type === 'pan_fine' || ch.type === 'tilt_fine')
     );
   } catch { moverFixtures = []; }
+  MoverLooks.load(allPresets, moverFixtures);
   for (const f of moverFixtures) {
     if (!moverPositions[f.id]) moverPositions[f.id] = { pan: 128, tilt: 128 };
   }
@@ -4374,7 +4385,7 @@ function xyPadHandler(e) {
 })();
 
 function isMoverConfigPageActive() {
-  return document.getElementById('cfgpage-movers')?.classList.contains('active');
+  return document.getElementById('cfgpage-movers')?.classList.contains('active') && !document.getElementById('motionPositions').hidden;
 }
 
 document.addEventListener('keydown', (e) => {
@@ -4548,10 +4559,13 @@ document.getElementById('btnSaveMoverPreset').addEventListener('click', async ()
     positions,
     exclude_from_sequence: document.getElementById('moverExcludeFromSequence').checked,
   };
-  if (editId) {
-    await fetch(`/api/mover-presets/${editId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  } else {
-    await fetch('/api/mover-presets', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const res = await authFetch(editId ? `/api/mover-presets/${editId}` : '/api/mover-presets', {
+    method: editId ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    alert(data.error || 'Could not save position');
+    return;
   }
   resetMoverForm();
   await loadMoverConfig();

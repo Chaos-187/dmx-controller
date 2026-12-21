@@ -289,7 +289,27 @@ Re-sends all enabled subscriptions to the connected VirtualDJ instance.
 
 ## Mover Presets
 
-Pan/Tilt presets for moving-head fixtures.
+Pan/tilt positions and [live mover looks](./companion.md#mover-looks) share the same preset IDs.
+
+A position contains `positions: [{ fixture_id, pan, tilt }]`. A look references a position by `source_preset_id` and stores only selected fixtures and optional beam settings. Example create body:
+
+```json
+{
+  "name": "First Dance",
+  "source_preset_id": 4,
+  "positions": [
+    { "fixture_id": 3, "slot_index": 1, "slot_label": "Star", "focus": 136, "prism": 0 },
+    { "fixture_id": 8, "color_hex": "#3064ff", "gobo_rotation": 65 }
+  ]
+}
+```
+
+The hub resolves each mover's current pan/tilt and gobo map at recall. `slot_index` is zero-based; `slot_label` follows named slots if reordered. Explicit 0–255 values override slot defaults. A missing requested slot rejects the recall before any DMX write. Looks cannot reference other looks and are excluded from generated sequences.
+
+- Touch: `POST /api/touch/mover-preset` with `{ "presetId": 12, "fixtureIds": [3, 8] }`.
+- Companion: `POST /api/companion/mover-preset` with `{ "preset_id": 12, "group_id": 2 }`.
+- Omit target filters for all enabled movers in the preset. `GET /api/touch/state` and the `moverLooks` WebSocket message expose `moverLooks` keyed by fixture ID.
+- Release: `POST /api/touch/movement-override` with `{ "active": false, "fixtureIds": [3, 8] }` or `POST /api/companion/clear-movement` with `{ "group_id": 2 }`.
 
 ### List all mover presets
 

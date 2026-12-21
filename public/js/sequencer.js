@@ -340,7 +340,8 @@ const SEQ = (() => {
       api('/api/effects'), api('/api/mover-presets'),
       api('/api/rig-layouts'),
     ]);
-    sequences = seqRes; fixtures = fixRes; effects = effRes; moverPresets = mpRes; rigLayouts = rigRes;
+    sequences = seqRes; fixtures = fixRes; effects = effRes; rigLayouts = rigRes;
+    moverPresets = mpRes.filter(p => p.source_preset_id == null);
     renderSeqList();
     if (currentPage === 'library') await loadTracks();
     renderFixtureChips();

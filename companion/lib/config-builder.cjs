@@ -664,10 +664,10 @@ function mkClearGoboButton() {
 
 function mkMoverPresetButton(preset) {
   const base = (preset.icon ? `${preset.icon} ` : '') + (preset.name || `Preset ${preset.id}`);
-  const label = preset.exclude_from_sequence ? `${base}\n(no seq)` : base;
+  const label = preset.source_preset_id ? `LOOK\n${base}` : preset.exclude_from_sequence ? `${base}\n(no seq)` : base;
   return mkButton({
     text: labelText(label),
-    bgcolor: preset.exclude_from_sequence ? 0x1b5e20 : 0x2e7d32,
+    bgcolor: preset.source_preset_id ? 0x5e35b1 : preset.exclude_from_sequence ? 0x1b5e20 : 0x2e7d32,
     color: 0xffffff,
     down: [mkAction('apply_mover_preset', {
       preset_id: String(preset.id),
@@ -686,18 +686,20 @@ function mkClearMovementButton() {
   });
 }
 
-function buildMotionPresetsPage(moverPresets, cols, rows, pageMap) {
-  const contentRows = rows - 1;
-  const maxItems = cols * contentRows;
-  const items = (moverPresets || [])
-    .slice()
-    .sort((a, b) => String(a.name).localeCompare(String(b.name)))
-    .map(mkMoverPresetButton);
-  items.push(mkClearMovementButton());
+function buildMotionPresetsPage(chunk, index, count, cols, rows, pageMap) {
   const controls = {};
-  fillGrid(controls, cols, contentRows, items.slice(0, maxItems));
-  addNavBar(controls, cols, rows, pageMap, 'Motion Presets');
-  return mkPage('Motion Presets', controls, cols, rows);
+  const page = pageMap['Motion Presets'] + index;
+  const name = index ? `Motion Presets (${index + 1}/${count})` : 'Motion Presets';
+  fillGrid(controls, cols, rows - 1, chunk.map(mkMoverPresetButton));
+  placeControl(controls, rows - 2, cols - 1, mkClearMovementButton());
+  if (index > 0) placeControl(controls, rows - 2, cols - 3, mkButton({
+    text: '◀ Prev', bgcolor: 0x333333, color: 0xffffff, down: [mkSetPage(page - 1)],
+  }));
+  if (index + 1 < count) placeControl(controls, rows - 2, cols - 2, mkButton({
+    text: 'Next ▶', bgcolor: 0x333333, color: 0xffffff, down: [mkSetPage(page + 1)],
+  }));
+  addNavBar(controls, cols, rows, pageMap, name, 'Motion Presets');
+  return mkPage(name, controls, cols, rows);
 }
 
 function buildGobosHubPage(goboCatalog, cols, rows, pageMap) {
@@ -769,8 +771,16 @@ function computePageLayout(goboCatalog, moverPresets, cols, rows) {
     }
   }
 
+  const motionPages = [];
   if (moverPresets?.length) {
-    pageMap['Motion Presets'] = pageNum++;
+    // Keep clear and both navigation keys reachable even on a 15-key deck.
+    const capacity = cols * (rows - 1) - 1;
+    const size = moverPresets.length > capacity ? capacity - 2 : capacity;
+    const ordered = moverPresets.slice().sort((a, b) =>
+      Number(!!b.source_preset_id) - Number(!!a.source_preset_id) || String(a.name).localeCompare(String(b.name)));
+    for (let i = 0; i < ordered.length; i += size) motionPages.push(ordered.slice(i, i + size));
+    pageMap['Motion Presets'] = pageNum;
+    pageNum += motionPages.length;
   }
 
   pageMap.Colors = pageNum++;
@@ -778,7 +788,7 @@ function computePageLayout(goboCatalog, moverPresets, cols, rows) {
     pageMap[name] = pageNum++;
   }
 
-  return { pageMap, goboSetPages };
+  return { pageMap, goboSetPages, motionPages };
 }
 
 function buildCompanionConfig(opts) {
@@ -792,7 +802,7 @@ function buildCompanionConfig(opts) {
   const goboCatalog = opts.goboCatalog || [];
   const moverPresets = opts.moverPresets || [];
 
-  const { pageMap, goboSetPages } = computePageLayout(goboCatalog, moverPresets, cols, rows);
+  const { pageMap, goboSetPages, motionPages } = computePageLayout(goboCatalog, moverPresets, cols, rows);
   const pages = {};
   let pageNum = 1;
 
@@ -811,9 +821,9 @@ function buildCompanionConfig(opts) {
     }
   }
 
-  if (moverPresets.length) {
-    pages[String(pageNum++)] = buildMotionPresetsPage(moverPresets, cols, rows, pageMap);
-  }
+  motionPages.forEach((chunk, index) => {
+    pages[String(pageNum++)] = buildMotionPresetsPage(chunk, index, motionPages.length, cols, rows, pageMap);
+  });
 
   pages[String(pageNum++)] = buildColorsPage(midiMappings, effects, cols, rows, pageMap);
   for (let i = 0; i < PAGE_NAMES.length; i++) {

@@ -22,6 +22,16 @@ Control the DMX Controller from a **Stream Deck** (or any surface supported by [
 
 The Companion module lives in the [`companion/`](../companion/) directory of this repository.
 
+## Mover looks
+
+1. Save the aim for each head under **Config → Motion → Positions**.
+2. Under **Mover looks**, choose **+ New look**, name it and select the linked position. Several looks can share one position. Editing the position changes the aim on the next recall.
+3. Check movers to include them. Click a fixture name to include and edit it. Search narrows **All** and **None** to the visible rows. Choose a colour or wheel slot, gobo, focus, rotation and prism where supported. **Auto** uses the slot defaults; an explicit zero is preserved. **Copy to …** applies compatible settings to the other checked movers without changing their aim. Save does not send DMX.
+4. In Companion, refresh the lists and use **Apply Motion Preset or Mover Look**. Select the look and optionally enter a group ID. A typed name overrides the dropdown. For generated layouts, download and import a fresh layout; purple **LOOK** keys appear first on **Motion Presets**.
+5. In **Touch 3 → Movers → Position**, tap the look. A fixture selection narrows its targets. Double-tap to add it to Favorites.
+
+**Clear move + look** in Touch or **Clear Movement Override and Mover Look** in Companion releases the hold. During playback the sequence takes over; when idle, release does not black out the fixtures. Recalling a plain position also releases look settings on those heads. Looks are for live recall, not generated sequences.
+
 ## Requirements
 
 - DMX Controller server running (`npm start`)

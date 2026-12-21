@@ -44,6 +44,7 @@ const Bonjour = require('bonjour-service').Bonjour;
 const mdns = require('multicast-dns');
 const db = require('./db');
 const dmxShadow = require('./dmx-shadow');
+const { resolveMoverLook, writeMoverLook } = require('./lib/mover-look');
 const { buildRigOutputSnapshot, invalidateRigOutputSnapshotCache } = require('./rig-output-snapshot');
 const ArtNetServer = require('./artnet-server');
 const DmxUsbServer = require('./dmx-usb-server');
@@ -2020,12 +2021,15 @@ app.post('/api/mover-presets', (req, res) => {
   const result = db.createMoverPreset(req.body);
   if (result.error) return res.status(400).json(result);
   invalidateMoverPresetCache();
+  broadcast({ type: 'moverPresetsChanged' });
   res.json(result);
 });
 
 app.put('/api/mover-presets/:id', (req, res) => {
   const result = db.updateMoverPreset(+req.params.id, req.body);
+  if (result?.error) return res.status(400).json(result);
   invalidateMoverPresetCache();
+  if (result) broadcast({ type: 'moverPresetsChanged' });
   result ? res.json(result) : res.status(404).json({ error: 'Not found' });
 });
 
@@ -2033,6 +2037,7 @@ app.delete('/api/mover-presets/:id', (req, res) => {
   const result = db.deleteMoverPreset(+req.params.id);
   if (result.error) return res.status(403).json(result);
   invalidateMoverPresetCache();
+  broadcast({ type: 'moverPresetsChanged' });
   res.json(result);
 });
 
@@ -2233,12 +2238,14 @@ app.get('/api/export', (req, res) => {
     effect_data: e.effect_data,
     duration_beats: e.duration_beats,
   }));
-  const moverPresets = db.getMoverPresets().map(p => {
+  const savedMotion = db.getMoverPresets();
+  const moverPresets = savedMotion.map(p => {
     // Resolve fixture IDs in positions to fixture names for portability
     const allFix = db.getFixtures();
     return {
       name: p.name,
       sort_order: p.sort_order,
+      source_preset_name: savedMotion.find(source => source.id === p.source_preset_id)?.name,
       exclude_from_sequence: p.exclude_from_sequence ? 1 : 0,
       positions: p.positions.map(pos => {
         const f = allFix.find(x => x.id === pos.fixture_id);
@@ -2423,23 +2430,25 @@ app.post('/api/import', (req, res) => {
 
     // 5. Import mover presets (needs fixtures for position mapping)
     if (data.mover_presets && (!sections || sections.includes('mover_presets'))) {
-      for (const mp of data.mover_presets) {
+      // Resolve linked looks only after their positions have been imported.
+      for (const mp of [...data.mover_presets].sort((a, b) => !!a.source_preset_name - !!b.source_preset_name)) {
         try {
           const allFix = db.getFixtures();
           const positions = (mp.positions || []).map(pos => {
             if (pos.fixture_name) {
               const f = allFix.find(x => x.name === pos.fixture_name);
               if (f) return { ...pos, fixture_id: f.id };
+              if (mp.source_preset_name) throw new Error(`Missing fixture "${pos.fixture_name}"`);
             }
             return pos;
           });
-          const existing = db.getMoverPresets().find(p => p.name === mp.name);
-          const excludeSeq = !!mp.exclude_from_sequence;
-          if (existing) {
-            db.updateMoverPreset(existing.id, { name: mp.name, positions, exclude_from_sequence: excludeSeq });
-          } else {
-            db.createMoverPreset({ name: mp.name, positions, exclude_from_sequence: excludeSeq });
-          }
+          const saved = db.getMoverPresets();
+          const existing = saved.find(p => p.name === mp.name);
+          const source = saved.find(p => p.name === mp.source_preset_name);
+          if (mp.source_preset_name && !source) throw new Error(`Missing position "${mp.source_preset_name}"`);
+          const body = { name: mp.name, positions, exclude_from_sequence: !!mp.exclude_from_sequence, source_preset_id: source?.id ?? null };
+          const result = existing ? db.updateMoverPreset(existing.id, body) : db.createMoverPreset(body);
+          if (result.error) throw new Error(result.error);
           results.mover_presets++;
         } catch (e) { results.errors.push(`Mover preset "${mp.name}": ${e.message}`); }
       }
@@ -3030,6 +3039,7 @@ const touchOverrides = {
   os2lOverrideFixtures: new Set(), // fixture IDs currently controlled by an OS2L button action
   colorOverrideFixtures: new Set(),    // fixture IDs with color overridden from touch UI
   movementOverrideFixtures: new Set(), // fixture IDs with pan/tilt overridden from touch UI
+  moverLooks: new Map(), // fixture ID → { presetId, values }; independent of manual gobo/focus latches
   /** fixtureId → { dmx_value } — mover speed channel latch (does not block pan/tilt from sequences). */
   moverSpeedOverrideFixtures: new Set(),
   moverSpeedOverrideByFixture: new Map(),
@@ -3223,6 +3233,7 @@ function refreshTouchSubmastersIdleOutput(groupIdForColorRefresh) {
       group_id: ov.group_id,
     }, { mode: 'on', key: 'group-dimmer-refresh' });
   }
+  refreshIdleMoverLooks();
 }
 
 function refreshTouchSubmastersOnDmx() {
@@ -3298,6 +3309,7 @@ function clearFixtureOverrideTracking(fixtureId) {
   touchOverrides.colorOverrideFixtures.delete(fixtureId);
   touchOverrides.movementOverrideFixtures.delete(fid);
   touchOverrides.movementOverrideFixtures.delete(fixtureId);
+  if (touchOverrides.moverLooks.delete(fid)) broadcastMoverLooks();
   touchOverrides.smokeOverrideFixtures.delete(fid);
   touchOverrides.smokeOverrideFixtures.delete(fixtureId);
   touchOverrides.atmosphereOverrideFixtures.delete(fid);
@@ -3450,6 +3462,7 @@ app.get('/api/touch/state', (req, res) => {
     disabledFixtures: [...touchOverrides.disabledFixtures],
     blackoutHold: touchOverrides.blackoutHold,
     masterDimmer: touchOverrides.masterDimmer,
+    moverLooks: activeMoverLookIds(),
     effectSpeed: touchOverrides.effectSpeed,
     companionColorPushMode: touchOverrides.companionColorPushMode,
     activeGoboOverride: touchOverrides.activeGoboOverride,
@@ -3668,77 +3681,108 @@ app.post('/api/touch/gobo', (req, res) => {
 app.post('/api/touch/movement-override', (req, res) => {
   const { fixtureIds, active } = req.body;
   if (!Array.isArray(fixtureIds)) return res.status(400).json({ error: 'fixtureIds required' });
-  for (const id of fixtureIds) {
-    const fid = normalizeFixtureId(id);
-    if (active) touchOverrides.movementOverrideFixtures.add(fid);
-    else {
-      touchOverrides.movementOverrideFixtures.delete(fid);
-      touchOverrides.movementOverrideFixtures.delete(id);
-      touchOverrides.moverSpeedOverrideFixtures.delete(fid);
-      touchOverrides.moverSpeedOverrideFixtures.delete(id);
-      touchOverrides.moverSpeedOverrideByFixture.delete(fid);
-      touchOverrides.moverSpeedOverrideByFixture.delete(id);
-    }
-  }
+  if (!active) return res.json(clearMovementOverrideHub({ fixtureIds }));
+  for (const id of fixtureIds) touchOverrides.movementOverrideFixtures.add(normalizeFixtureId(id));
   console.log(`[TOUCH] Movement override ${active ? 'ON' : 'OFF'} for ${fixtureIds.length} fixtures (total active: ${touchOverrides.movementOverrideFixtures.size})`);
   res.json({ ok: true });
 });
 
 function resolveMoverPresetFixtureFilter({ fixtureIds, groupId } = {}) {
-  if (Array.isArray(fixtureIds) && fixtureIds.length) {
-    return new Set(fixtureIds.map(normalizeFixtureId));
-  }
+  const selected = Array.isArray(fixtureIds) ? new Set(fixtureIds.map(normalizeFixtureId)) : null;
   if (groupId != null && groupId !== '') {
     const g = db.getGroup(+groupId);
-    if (g?.fixture_ids?.length) return new Set(g.fixture_ids.map(normalizeFixtureId));
+    return new Set((g?.fixture_ids || []).map(normalizeFixtureId).filter(id => !selected || selected.has(id)));
   }
-  return null;
+  return selected;
 }
 
 function pushMoverAxisToUpdates(channelUpdates, fix, pos) {
-  if (!channelUpdates[fix.universe]) channelUpdates[fix.universe] = [];
+  const out = channelUpdates[fix.universe] ||= {};
   for (const ch of fix.channels) {
     const channelCtx = buildChannelCtx(ch, fix);
     if (pos.pan !== undefined && (ch.type === 'pan' || ch.type === 'pan_fine')) {
       const v = moverAbsoluteAxisDmx(ch.type, 'pan', pos.pan, channelCtx);
-      if (v != null) channelUpdates[fix.universe].push({ ch: ch.dmx_address, val: v });
+      if (v != null) out[ch.dmx_address] = v;
     }
     if (pos.tilt !== undefined && (ch.type === 'tilt' || ch.type === 'tilt_fine')) {
       const v = moverAbsoluteAxisDmx(ch.type, 'tilt', pos.tilt, channelCtx);
-      if (v != null) channelUpdates[fix.universe].push({ ch: ch.dmx_address, val: v });
+      if (v != null) out[ch.dmx_address] = v;
     }
   }
 }
 
-/** Apply Config → Movers preset: DMX pan/tilt + latch movement override (sequence won't move those heads). */
+function activeMoverLookIds() {
+  return Object.fromEntries([...touchOverrides.moverLooks].map(([id, look]) => [id, look.presetId]));
+}
+
+function broadcastMoverLooks() {
+  broadcast({ type: 'moverLooks', moverLooks: activeMoverLookIds() });
+}
+
+const moverLookOutput = { applyTouchColorToFixture, mapValueToRange, applyInvert };
+
+function applyActiveMoverLooks(updates) {
+  for (const [id, look] of touchOverrides.moverLooks) {
+    const fix = getFixtureChannelMapByIdCached(id);
+    if (!fix || isFixtureDisabled(id)) continue;
+    // Live and scene effects can also write axes. Preserve the held position and manual adjustments.
+    const out = updates[fix.universe];
+    if (out) {
+      for (const ch of fix.channels) {
+        if (PAN_TILT.has(ch.type)) delete out[ch.dmx_address];
+      }
+    }
+    writeMoverLook(updates, fix, look.values, moverLookOutput);
+  }
+}
+
+function refreshIdleMoverLooks() {
+  if (!touchOverrides.moverLooks.size || touchOverrides.blackoutHold || touchOverrides.fullOnHold) return;
+  const updates = {};
+  applyActiveMoverLooks(updates);
+  sendChannelUpdates(updates);
+}
+
+/** Resolve all targeted fixtures before moving any head. A stale wheel must not partially fire a look. */
 function applyMoverPresetHub(presetId, { fixtureIds = null, groupId = null } = {}) {
   const preset = db.getMoverPreset(+presetId);
   if (!preset?.positions?.length) return { error: 'Preset not found' };
 
   const only = resolveMoverPresetFixtureFilter({ fixtureIds, groupId });
+  const source = preset.source_preset_id != null ? db.getMoverPreset(preset.source_preset_id) : preset;
+  if (!source) return { error: 'Linked position not found' };
+  const axes = new Map(source.positions.map(p => [p.fixture_id, p]));
   const channelUpdates = {};
-  const affectedIds = [];
+  const targets = new Map();
 
   for (const pos of preset.positions) {
     const fix = getFixtureChannelMapByIdCached(normalizeFixtureId(pos.fixture_id));
     if (!fix || isFixtureDisabled(fix.id)) continue;
     const fid = normalizeFixtureId(fix.id);
     if (only && !only.has(fid) && !only.has(fix.id)) continue;
-    affectedIds.push(fix.id);
-    pushMoverAxisToUpdates(channelUpdates, fix, pos);
-    touchOverrides.movementOverrideFixtures.add(fix.id);
+    const aim = axes.get(pos.fixture_id);
+    if (!aim) return { error: `${fix.name} is missing from the linked position` };
+    pushMoverAxisToUpdates(channelUpdates, fix, aim);
+    let values = null;
+    if (preset.source_preset_id != null) {
+      try {
+        values = resolveMoverLook(fix, pos);
+      } catch (e) { return { error: e.message }; }
+      writeMoverLook(channelUpdates, fix, values, moverLookOutput);
+    }
+    targets.set(fid, values);
   }
 
+  const affectedIds = [...targets.keys()];
   if (!affectedIds.length) return { error: 'No matching fixtures in this preset (check group filter)' };
 
-  if (dmxOutputEnabled) {
-    for (const [u, channels] of Object.entries(channelUpdates)) {
-      if (channels.length) {
-        artnetServer.setChannels(+u, channels);
-        dmxUsbServer.setChannels(+u, channels);
-      }
-    }
+  for (const [fid, values] of targets) {
+    touchOverrides.movementOverrideFixtures.add(fid);
+    if (values) touchOverrides.moverLooks.set(fid, { presetId: preset.id, values });
+    else touchOverrides.moverLooks.delete(fid);
   }
+  if (dmxOutputEnabled) sendChannelUpdates(channelUpdates);
+  broadcastMoverLooks();
   if (isAnySequencePlaying?.()) nudgeActiveSequenceFrames?.();
 
   console.log(`[MOVER] Preset "${preset.name}" → ${affectedIds.length} fixture(s) (movement override ON)`);
@@ -3749,7 +3793,7 @@ function clearMovementOverrideHub({ fixtureIds = null, groupId = null, all = fal
   let ids;
   if (all) {
     ids = [...touchOverrides.movementOverrideFixtures];
-  } else if (Array.isArray(fixtureIds) && fixtureIds.length) {
+  } else if (Array.isArray(fixtureIds)) {
     ids = fixtureIds.map(normalizeFixtureId);
   } else if (groupId != null && groupId !== '') {
     const g = db.getGroup(+groupId);
@@ -3762,12 +3806,15 @@ function clearMovementOverrideHub({ fixtureIds = null, groupId = null, all = fal
     const fid = normalizeFixtureId(id);
     touchOverrides.movementOverrideFixtures.delete(fid);
     touchOverrides.movementOverrideFixtures.delete(id);
+    touchOverrides.moverLooks.delete(fid);
     touchOverrides.moverSpeedOverrideFixtures.delete(fid);
     touchOverrides.moverSpeedOverrideFixtures.delete(id);
     touchOverrides.moverSpeedOverrideByFixture.delete(fid);
     touchOverrides.moverSpeedOverrideByFixture.delete(id);
   }
   if (ids.length) {
+    broadcastMoverLooks();
+    if (isAnySequencePlaying()) nudgeActiveSequenceFrames();
     console.log(`[MOVER] Movement override cleared for ${ids.length} fixture(s)`);
   }
   return { ok: true, cleared: ids.length };
@@ -4728,6 +4775,7 @@ app.post('/api/effects/run', (req, res) => {
     const qaFixtures = st.fixtureIds.map(id => getFixtureChannelMapByIdCached(id)).filter(Boolean);
     ensureShutterOpenInUpdates(channelUpdates, qaFixtures, { applyInvertFn: applyInvert, applyTouchDimmerChain });
     ensureManualProgramChannelsForRgbOutput(channelUpdates, qaFixtures, { applyInvertFn: applyInvert, applyTouchDimmerChain });
+    applyActiveMoverLooks(channelUpdates);
 
     for (const [u, chMap] of Object.entries(channelUpdates)) {
       const channels = Object.entries(chMap).map(([ch, val]) => ({ ch: +ch, val }));
@@ -5102,7 +5150,7 @@ app.post('/api/touch-actions/auto-populate', (req, res) => {
         const pos = nextPos();
         created.push(db.createTouchAction({
           label: p.name, icon: '\uD83D\uDCA1', action_type: 'mover_preset',
-          action_data: { preset_index: i },
+          action_data: { preset_id: p.id, preset_index: i },
           color: '#1a3b6b', text_color: '#ffffff',
           grid_row: pos.row, grid_col: pos.col, grid_w: 1, grid_h: 1,
           sort_order: created.length, enabled: true,
@@ -5207,6 +5255,7 @@ function applySceneStaticValues(scene) {
     }
   }
 
+  applyActiveMoverLooks(channelUpdates);
   sendChannelUpdates(channelUpdates);
 }
 
@@ -5280,6 +5329,7 @@ function processSceneEffects(scene, startTime) {
   }
   ensureShutterOpenInUpdates(channelUpdates, sceneFixtures, { applyInvertFn: applyInvert, applyTouchDimmerChain });
   ensureManualProgramChannelsForRgbOutput(channelUpdates, sceneFixtures, { applyInvertFn: applyInvert, applyTouchDimmerChain });
+  applyActiveMoverLooks(channelUpdates);
 
   sendChannelUpdates(channelUpdates);
 }
@@ -5809,6 +5859,10 @@ function clearOverridesForSequenceLoad() {
   touchOverrides.os2lOverrideFixtures.clear();
   touchOverrides.colorOverrideFixtures.clear();
   touchOverrides.movementOverrideFixtures.clear();
+  if (touchOverrides.moverLooks.size) {
+    touchOverrides.moverLooks.clear();
+    broadcastMoverLooks();
+  }
   touchOverrides.moverSpeedOverrideFixtures.clear();
   touchOverrides.moverSpeedOverrideByFixture.clear();
   touchOverrides.smokeOverrideFixtures.clear();
@@ -6264,8 +6318,10 @@ function clearMovementOverridesForSequence(deckSeq) {
   for (const fid of touchOverrides.movementOverrideFixtures) {
     if (ids.has(normalizeFixtureId(fid))) {
       touchOverrides.movementOverrideFixtures.delete(fid);
+      touchOverrides.moverLooks.delete(fid);
     }
   }
+  broadcastMoverLooks();
 }
 
 /** Begin sequence playback after load/generation — seeds playhead and emits DMX immediately. */
@@ -7409,6 +7465,7 @@ function processSequenceAtTime(deckNum, timeMs, opts = {}) {
   applyActiveGoboOverrideToUpdates(channelUpdates);
   applyActiveFocusOverrideToUpdates(channelUpdates);
   applyActiveMoverSpeedOverrideToUpdates(channelUpdates);
+  applyActiveMoverLooks(channelUpdates);
   for (const [u, chMap] of Object.entries(channelUpdates)) {
     const channels = Object.entries(chMap).map(([ch, val]) => ({ ch: +ch, val }));
     if (channels.length > 0) {

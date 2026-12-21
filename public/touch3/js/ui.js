@@ -617,6 +617,15 @@ UI.renderMirror = function () {
 };
 
 /* ── Movers ── */
+UI.syncMoverLooks = function () {
+  const selected = getSelectedMovers();
+  const active = new Set(selected.map(f => S.moverLooks[f.id]).filter(Boolean));
+  document.querySelectorAll('#moverPresetGrid .mover-look').forEach(el => {
+    el.setAttribute('aria-pressed', String(active.has(+el.dataset.pid)));
+  });
+  document.getElementById('btnClearMove').textContent = active.size ? 'Clear move + look' : 'Clear move';
+};
+
 UI.renderMovers = function () {
   const movers = getMoverFixtures();
   if (!movers.length) {
@@ -654,14 +663,22 @@ UI.renderMovers = function () {
 
   const grid = document.getElementById('moverPresetGrid');
   if (!grid) return;
-  grid.innerHTML = S.moverPresets.length
-    ? S.moverPresets.map((p) => {
+  const selectedIds = new Set(getSelectedMovers().map(f => f.id));
+  const sorted = S.moverPresets.slice().sort((a, b) => Number(!!b.source_preset_id) - Number(!!a.source_preset_id));
+  grid.innerHTML = sorted.length
+    ? sorted.map((p) => {
+        if (p.source_preset_id) {
+          const enabled = p.positions.some(pos => selectedIds.has(pos.fixture_id));
+          return `<button type="button" class="preset-btn mover-look" data-pid="${p.id}" ${enabled ? '' : 'disabled'}>
+            <small>Look</small><span>${esc(p.name)}</span></button>`;
+        }
         const noSeq = p.exclude_from_sequence
           ? ' <span class="preset-no-seq" title="Excluded from auto-generated sequences">·no seq</span>' : '';
         return '<button class="preset-btn" data-pid="' + p.id + '">' +
           '<span>' + (p.icon || '&#9673;') + '</span><span>' + esc(p.name) + noSeq + '</span></button>';
       }).join('')
     : '<div class="scene-empty">No mover presets saved.</div>';
+  UI.syncMoverLooks();
   const focusRow = document.getElementById('moverFocusRow');
   const focusHint = document.getElementById('moverFocusHint');
   const withFocus = moversWithFocusChannel(movers);

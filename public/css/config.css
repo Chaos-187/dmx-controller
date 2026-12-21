@@ -1281,6 +1281,89 @@ textarea.gen-raw-editor {
 .login-box .login-actions .btn { flex: 1; }
 
 /* ── Mover Preset Editor ── */
+.motion-switch, .look-bar, .look-options {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+}
+.motion-switch { margin-bottom: 14px; }
+.motion-switch [aria-pressed="true"] { background: var(--accent); color: white; }
+#cfgpage-movers [hidden] { display: none !important; }
+#motionLooks { container-type: inline-size; }
+#moverLookForm { font-size: 14px; }
+.look-source { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+.look-source label {
+  flex: 1 1 120px; display: grid; gap: 6px; min-width: 0; font-size: 13px; color: #b2b8c6;
+}
+#moverLookForm :is(input:not([type="checkbox"], [type="range"], [type="color"]), select) {
+  background: var(--input-bg); color: var(--text); border: 1px solid var(--input-border);
+  min-width: 0; width: 100%; height: 36px; border-radius: var(--radius-sm); padding: 6px 8px; font-size: 14px;
+}
+#moverLookForm .look-source button { height: 36px; }
+#moverLookForm button { cursor: pointer; font-family: inherit; }
+#moverLookForm button:disabled { cursor: default; opacity: .45; }
+#moverLookForm :is(input, select, button):focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+#moverLookForm input:is([type="checkbox"], [type="range"]) { accent-color: var(--accent); cursor: pointer; }
+#moverLookForm .config-desc { margin-top: 10px; }
+#lookStatus:not(:empty) { font-size: 13px; color: var(--green); margin-top: 10px; }
+#moverLookForm #lookStatus.error, #deleteLook { color: var(--danger); }
+.look-workspace {
+  margin-top: 16px; display: grid; gap: 14px; grid-template-columns: clamp(224px, 30%, 310px) minmax(0, 1fr);
+  align-items: start;
+}
+.look-picker, .look-inspector {
+  background: var(--bg-raised); min-width: 0; overflow: hidden;
+  border: 1px solid var(--panel-border); border-radius: var(--radius);
+}
+.look-bar { padding: 10px 16px; min-height: 50px; }
+.look-bar strong { margin-right: auto; overflow-wrap: anywhere; font-size: 15px; }
+#lookAim, #lookCount { color: #b2b8c6; font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.look-link { background: none; border: none; font-size: 13px; color: #abb4ff; min-height: 30px; padding: 0 3px; }
+.look-link:hover:not(:disabled) { color: white; }
+.look-picker { padding: 0 10px 10px; }
+.look-picker .look-bar { padding-inline: 4px; }
+#lookFixtures {
+  position: relative; margin-top: 8px; max-height: clamp(320px, 100dvh - 365px, 470px);
+  overflow: auto; overscroll-behavior: contain;
+}
+.look-row { display: flex; align-items: center; gap: 8px; border-radius: 6px; padding: 0 8px; }
+.look-row:hover { background: var(--panel-border); }
+.look-row.current { background: var(--accent-glow); box-shadow: inset 3px 0 var(--accent); }
+.look-row input { width: 16px; height: 16px; }
+.look-row button {
+  display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; min-height: 39px;
+  text-align: left; background: none; border: none; color: var(--text); font-size: 13px;
+}
+.look-row span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.look-row i { flex: 0 0 12px; height: 12px; border-radius: 50%; margin-left: auto; }
+.look-inspector > .look-bar { background: var(--panel); border-bottom: 1px solid var(--panel-border); }
+#lookSettings { padding: 16px; }
+#lookEmpty { padding: 14px 6px; color: var(--text-dim); }
+#lookSettings h5 { font-size: 13px; margin: 0 0 8px; font-weight: 500; }
+.look-options { gap: 7px; margin-bottom: 16px; max-height: 126px; overflow-y: auto; padding: 3px; }
+.look-options button, #lookColors input {
+  height: 34px; padding: 0 10px; border-radius: var(--radius-sm); background: var(--input-bg);
+  border: 1px solid #363c47; color: var(--text); font-size: 13px; cursor: pointer;
+}
+.look-options button:hover { border-color: var(--blue); }
+.look-options [aria-pressed="true"] { outline: 2px solid #9499ff; outline-offset: 1px; }
+#lookColors .look-swatch, #lookColors input { width: 32px; height: 32px; padding: 2px; }
+#lookGobos button { display: flex; align-items: center; gap: 8px; }
+#lookGobos img { width: 26px; height: 26px; object-fit: contain; border-radius: 50%; }
+.look-slider {
+  display: grid; align-items: center; grid-template-columns: 66px minmax(0, 1fr) 66px 40px;
+  gap: 12px; min-height: 46px; font-size: 13px;
+}
+.look-slider input[type="range"] { width: 100%; margin: 0; }
+.look-slider .look-link[aria-pressed="true"] { color: var(--green); }
+.look-inspector .look-tools { justify-content: space-between; border: none; border-top: 1px solid var(--panel-border); }
+#copyLook:not(:disabled) { color: var(--text); border-color: #464f62; }
+.look-tools .btn { min-height: 32px; }
+@container (max-width: 600px) {
+  .look-workspace { grid-template-columns: minmax(0, 1fr); }
+  #lookFixtures { max-height: 128px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)); }
+  .look-source { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .look-slider { grid-template-columns: 54px minmax(0, 1fr) 58px 36px; gap: 6px; }
+  #lookSettings { padding: 12px; }
+}
 .mover-config-desc { margin-bottom: 10px !important; }
 .mover-editor-layout {
   display: grid;

@@ -11,6 +11,7 @@ const Database = require('better-sqlite3');
 const fs = require('fs');
 const path = require('path');
 const { configureSqliteBusyTimeout, runWithBusyRetry } = require('./lib/sqlite-busy');
+const { validateMoverLook } = require('./lib/mover-look');
 
 // In pkg mode, __dirname points to the read-only snapshot; use the exe directory instead
 const APP_DIR = process.pkg ? path.dirname(process.execPath) : __dirname;
@@ -617,6 +618,10 @@ function init() {
   } catch (e) {
     db.exec('ALTER TABLE mover_presets ADD COLUMN exclude_from_sequence INTEGER NOT NULL DEFAULT 0');
     console.log('[DB] Migrated mover_presets: added exclude_from_sequence column');
+  }
+
+  if (!db.pragma('table_info(mover_presets)').some(c => c.name === 'source_preset_id')) {
+    db.exec('ALTER TABLE mover_presets ADD COLUMN source_preset_id INTEGER REFERENCES mover_presets(id)');
   }
 
   // Migrate: add is_active column to rig_layouts if missing
@@ -4743,7 +4748,8 @@ function setGroupFixtures(groupId, fixtureIds) {
 // ─── Mover Presets CRUD ─────────────────────────────────────────────────────
 
 function getMoverPresets() {
-  const rows = db.prepare('SELECT * FROM mover_presets ORDER BY sort_order, id').all();
+  // Legacy touch actions address positions by list index. Append looks after those positions.
+  const rows = db.prepare('SELECT * FROM mover_presets ORDER BY source_preset_id IS NOT NULL, sort_order, id').all();
   return rows.map(r => ({
     ...r,
     positions: JSON.parse(r.positions || '[]'),
@@ -4765,32 +4771,54 @@ function getMoverPreset(id) {
   };
 }
 
-function createMoverPreset({ name, positions, exclude_from_sequence }) {
-  if (!name || !name.trim()) return { error: 'Name is required' };
-  if (!Array.isArray(positions) || positions.length === 0) return { error: 'At least one fixture position is required' };
+function validateMoverPreset({ id, name, positions, source_preset_id }) {
+  if (typeof name !== 'string' || !name.trim()) return 'Name is required';
+  if (!Array.isArray(positions) || (!positions.length && !id)) return 'At least one fixture position is required';
+  if (positions.some(p => !p || !Number.isInteger(p.fixture_id))) return 'Invalid mover fixture';
+  // Companion resolves presets by name, including across exported layouts.
+  const duplicate = db.prepare(`SELECT id FROM mover_presets WHERE name = ? COLLATE NOCASE
+    AND id != ? AND (source_preset_id IS NOT NULL OR ? IS NOT NULL)`).get(name.trim(), id || 0, source_preset_id ?? null);
+  if (duplicate) return 'A preset or look already uses this name';
+  if (source_preset_id != null) {
+    if (!Number.isInteger(source_preset_id)) return 'Invalid position preset';
+    return validateMoverLook(getMoverPreset(source_preset_id), positions);
+  }
+  if (id) {
+    const linked = db.prepare('SELECT name, positions FROM mover_presets WHERE source_preset_id = ?').all(id);
+    const ids = new Set(positions.map(p => p.fixture_id));
+    const broken = linked.find(row => JSON.parse(row.positions).some(p => !ids.has(p.fixture_id)));
+    if (broken) return `A removed mover is still used by look "${broken.name}"`;
+  }
+  return null;
+}
+
+function createMoverPreset({ name, positions, exclude_from_sequence, source_preset_id = null }) {
+  const error = validateMoverPreset({ name, positions, source_preset_id });
+  if (error) return { error };
   const result = db.prepare(
-    'INSERT INTO mover_presets (name, positions, exclude_from_sequence) VALUES (?, ?, ?)'
-  ).run(name.trim(), JSON.stringify(positions), exclude_from_sequence ? 1 : 0);
+    'INSERT INTO mover_presets (name, positions, exclude_from_sequence, source_preset_id) VALUES (?, ?, ?, ?)'
+  ).run(name.trim(), JSON.stringify(positions), source_preset_id != null || exclude_from_sequence ? 1 : 0, source_preset_id);
   return getMoverPreset(result.lastInsertRowid);
 }
 
-function updateMoverPreset(id, { name, positions, exclude_from_sequence }) {
-  const existing = db.prepare('SELECT * FROM mover_presets WHERE id = ?').get(id);
+function updateMoverPreset(id, changes) {
+  const existing = getMoverPreset(id);
   if (!existing) return null;
+  const { name, positions, exclude_from_sequence, source_preset_id } = { ...existing, ...changes };
+  if ((existing.source_preset_id == null) !== (source_preset_id == null)) return { error: 'Cannot convert positions to or from looks' };
+  const error = validateMoverPreset({ id, name, positions, source_preset_id });
+  if (error) return { error };
   db.prepare(
-    'UPDATE mover_presets SET name = ?, positions = ?, exclude_from_sequence = ? WHERE id = ?'
-  ).run(
-    name !== undefined ? name.trim() : existing.name,
-    positions !== undefined ? JSON.stringify(positions) : existing.positions,
-    exclude_from_sequence !== undefined ? (exclude_from_sequence ? 1 : 0) : (existing.exclude_from_sequence || 0),
-    id
-  );
+    'UPDATE mover_presets SET name = ?, positions = ?, exclude_from_sequence = ?, source_preset_id = ? WHERE id = ?'
+  ).run(name.trim(), JSON.stringify(positions), source_preset_id != null || exclude_from_sequence ? 1 : 0, source_preset_id, id);
   return getMoverPreset(id);
 }
 
 function deleteMoverPreset(id) {
   const row = db.prepare('SELECT is_system FROM mover_presets WHERE id = ?').get(id);
   if (row && row.is_system) return { error: 'System presets cannot be deleted' };
+  const linked = db.prepare('SELECT name FROM mover_presets WHERE source_preset_id = ?').get(id);
+  if (linked) return { error: `Position is used by look "${linked.name}"` };
   db.prepare('DELETE FROM mover_presets WHERE id = ?').run(id);
   return { deleted: true };
 }
@@ -4849,7 +4877,7 @@ function ensureSystemMoverPresets() {
 function seedDefaultMoverPresets() {
   // Check if system presets exist (migration-safe)
   const sysCount = db.prepare('SELECT COUNT(*) as c FROM mover_presets WHERE is_system = 1').get().c;
-  if (sysCount < SYSTEM_MOVER_PRESETS.length) {
+  if (sysCount < SYSTEM_MOVER_PRESETS.length && !db.prepare('SELECT 1 FROM mover_presets WHERE source_preset_id IS NOT NULL LIMIT 1').get()) {
     // Get all mover fixtures (those with pan + tilt channels)
     const fixtures = getFixtures();
     const movers = fixtures.filter(f =>

@@ -308,18 +308,19 @@ export function UpdateActions(self: ModuleInstance): void {
 		},
 
 		apply_mover_preset: {
-			name: 'Apply Motion Preset (hold position)',
+			name: 'Apply Motion Preset or Mover Look',
 			options: [
 				{
-					id: 'preset_name',
-					type: 'textinput',
-					label: 'Preset name (Config → Motion / Movers)',
+					id: 'preset_id',
+					type: 'dropdown',
+					label: 'Saved position or look',
+					choices: [{ id: '', label: 'Select a preset or enter a name' }, ...(client?.moverPresetChoices() || [])],
 					default: '',
 				},
 				{
-					id: 'preset_id',
+					id: 'preset_name',
 					type: 'textinput',
-					label: 'Preset ID (fallback if name empty)',
+					label: 'Name override (optional, takes priority over selection)',
 					default: '',
 				},
 				{
@@ -344,6 +345,10 @@ export function UpdateActions(self: ModuleInstance): void {
 					return
 				}
 				const groupId = groupRaw ? Number(groupRaw) : undefined
+				if (groupId !== undefined && (!Number.isInteger(groupId) || groupId < 1)) {
+					self.log('error', 'apply_mover_preset: invalid group ID')
+					return
+				}
 				logAction(self, 'apply_mover_preset', { preset_id: presetId, preset_name: presetName, group_id: groupRaw })
 				try {
 					await client!.applyMoverPreset(presetId, groupId)
@@ -354,7 +359,7 @@ export function UpdateActions(self: ModuleInstance): void {
 		},
 
 		clear_movement_override: {
-			name: 'Clear Movement Override',
+			name: 'Clear Movement Override and Mover Look',
 			options: [
 				{
 					id: 'scope',
@@ -379,7 +384,8 @@ export function UpdateActions(self: ModuleInstance): void {
 				const groupRaw = String(optionValue(event.options.group_id) ?? '').trim()
 				logAction(self, 'clear_movement_override', { scope, group_id: groupRaw })
 				try {
-					if (scope === 'group' && groupRaw) {
+					if (scope === 'group') {
+						if (!Number.isInteger(Number(groupRaw)) || Number(groupRaw) < 1) throw new Error('Group ID required')
 						await client!.clearMovementOverride({ groupId: Number(groupRaw) })
 					} else {
 						await client!.clearMovementOverride({ all: true })
@@ -876,7 +882,7 @@ export function UpdateActions(self: ModuleInstance): void {
 		},
 
 		refresh_lists: {
-			name: 'Refresh Scenes / Effects / Sequences',
+			name: 'Refresh Scenes / Effects / Sequences / Motion',
 			options: [],
 			callback: async () => {
 				logAction(self, 'refresh_lists')

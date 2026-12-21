@@ -53,6 +53,7 @@ async function fetchAllData() {
   await Favorites.load();
   if (output) S.outputEnabled = output.enabled;
   if (touchState) {
+    S.moverLooks = touchState.moverLooks || {};
     (touchState.disabledFixtures || []).forEach((id) => { S.fixtureEnabled[id] = false; });
     S.blackoutActive = !!touchState.blackoutHold;
     if (touchState.masterDimmer !== undefined) S.masterDim = touchState.masterDimmer;
@@ -99,6 +100,18 @@ function connectWebSocket() {
     try { msg = JSON.parse(e.data); } catch { return; }
 
     switch (msg.type) {
+      case 'moverPresetsChanged':
+        fetch('/api/mover-presets').then(r => r.json()).then(presets => {
+          if (Array.isArray(presets)) {
+            S.moverPresets = presets;
+            UI.renderMovers();
+          }
+        }).catch(() => UI.showToast('Could not refresh mover presets'));
+        break;
+      case 'moverLooks':
+        S.moverLooks = msg.moverLooks || {};
+        UI.syncMoverLooks();
+        break;
       case 'dmxOutput':
         S.outputEnabled = msg.enabled;
         UI.renderTopButtons();

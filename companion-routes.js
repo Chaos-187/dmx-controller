@@ -127,7 +127,7 @@ function registerRoutes(app) {
       const result = clearMovementOverrideHub({
         groupId: group_id,
         fixtureIds: fixture_ids,
-        all: !!all || (!group_id && !fixture_ids?.length),
+        all: !!all || (group_id == null && fixture_ids == null),
       });
       broadcast?.({ type: 'movementOverride', cleared: result.cleared });
       res.json(result);
@@ -232,7 +232,7 @@ function registerRoutes(app) {
           download: '/api/companion/config?layout=streamdeck-xl',
         },
       ],
-      pages: ['Home', 'Fixtures', 'Scenes', 'Gobos (+ slot pages)', 'Motion Presets (hold position)', 'Colors', 'Color FX', 'Cell FX', 'Mover FX', 'Rig FX', 'Mirror FX'],
+      pages: ['Home', 'Fixtures', 'Scenes', 'Gobos (+ slot pages)', 'Motion Presets (positions and looks)', 'Colors', 'Color FX', 'Cell FX', 'Mover FX', 'Rig FX', 'Mirror FX'],
     });
   });
 }

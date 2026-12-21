@@ -815,7 +815,11 @@
 
     <!-- ═══ Movers ═══ -->
     <div class="config-sub-page" id="cfgpage-movers">
-      <div class="config-section">
+      <div class="motion-switch" role="group" aria-label="Motion editor">
+        <button type="button" class="btn btn-secondary" aria-pressed="true" aria-controls="motionPositions">Positions</button>
+        <button type="button" class="btn btn-secondary" aria-pressed="false" aria-controls="motionLooks">Mover looks</button>
+      </div>
+      <div class="config-section" id="motionPositions">
         <h3><span class="section-icon">&#10146;</span> Motion Presets</h3>
         <p class="config-desc mover-config-desc">Saved pan/tilt positions for movers. Active tab = XY pad. Ctrl+click tabs to multi-select. <strong>Right-click</strong> a fixture tab to copy pan/tilt, then right-click another to paste. Save stores <em>selected</em> fixtures only.</p>
         <div class="mover-editor-layout">
@@ -879,6 +883,41 @@
             <div id="moverPresetList" class="mover-preset-list-scroll"><span style="font-size:11px;color:var(--text-dim)">No presets saved yet.</span></div>
           </aside>
         </div>
+      </div>
+      <div class="config-section" id="motionLooks" hidden>
+        <form id="moverLookForm">
+          <div class="look-source">
+            <label>Saved looks<select id="savedLooks"><option value="">+ New look</option></select></label>
+            <label>Look name<input id="lookName" required maxlength="80" placeholder="First dance"></label>
+            <label>Linked position<select id="lookSource" required></select></label>
+            <button type="submit" class="btn btn-primary" id="saveLook">Save look</button>
+            <button type="button" class="btn btn-secondary" id="deleteLook" hidden>Delete</button>
+          </div>
+          <div id="lookStatus" role="status"></div>
+          <div class="look-workspace">
+            <section class="look-picker" aria-label="Movers in this position">
+              <div class="look-bar">
+                <strong>Movers <span id="lookCount"></span></strong>
+                <button type="button" class="look-link" id="lookAll">All</button>
+                <button type="button" class="look-link" id="lookNone">None</button>
+              </div>
+              <input type="search" id="lookFilter" placeholder="Find a mover" aria-label="Find a mover">
+              <div id="lookFixtures"></div>
+            </section>
+            <section class="look-inspector" aria-label="Mover settings">
+              <div class="look-bar">
+                <strong id="lookFixtureName">No movers</strong>
+                <span id="lookAim"></span>
+              </div>
+              <div id="lookSettings"></div>
+              <div class="look-bar look-tools">
+                <button type="button" class="btn btn-secondary btn-sm" id="copyLook">Copy to selected</button>
+                <button type="button" class="look-link" id="resetLook">Reset settings</button>
+              </div>
+            </section>
+          </div>
+          <p class="config-desc">Only checked movers are saved. Auto uses the gobo slot defaults. Editing here does not move the lights.</p>
+        </form>
       </div>
     </div>
 
@@ -2112,6 +2151,7 @@
 
 <script src="js/hub-connection.js"></script>
 <script src="js/hub-event-log.js"></script>
+<script src="js/mover-looks.js"></script>
 <script src="js/config.js"></script>
 </body>
 </html>

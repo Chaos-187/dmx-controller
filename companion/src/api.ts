@@ -47,7 +47,7 @@ export type EffectRow = { id: number; name: string; type: string; fixture_target
 export type GroupRow = { id: number; name: string; fixture_ids: number[] }
 export type FixtureRow = { id: number; name: string; category?: string; type_name?: string; channels?: { type: string }[] }
 export type SequenceRow = { id: number; name: string }
-export type MoverPresetRow = { id: number; name: string; icon?: string; exclude_from_sequence?: boolean }
+export type MoverPresetRow = { id: number; name: string; icon?: string; exclude_from_sequence?: boolean; source_preset_id?: number | null }
 
 export type DmxState = {
 	dmxOutput: boolean
@@ -755,6 +755,9 @@ export class DmxControllerClient {
 	}
 
 	moverPresetChoices(): Choice[] {
-		return this.moverPresets.map((p) => ({ id: String(p.id), label: p.name }))
+		return this.moverPresets.map((p) => ({
+			id: String(p.id),
+			label: `${p.source_preset_id ? 'Look' : 'Position'}: ${p.name}`,
+		}))
 	}
 }

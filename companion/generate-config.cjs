@@ -43,6 +43,7 @@ function loadDbLists() {
     return {
       fixtures: db.getFixtures(),
       scenes: db.getScenes(),
+      moverPresets: db.getMoverPresets(),
     };
   } catch {
     return { fixtures: [], scenes: [] };
@@ -61,7 +62,7 @@ function loadGoboCatalog() {
 
 const { effects, source } = loadEffects();
 const midiMappings = loadMidiMappings();
-const { fixtures, scenes } = loadDbLists();
+const { fixtures, scenes, moverPresets } = loadDbLists();
 const goboCatalog = loadGoboCatalog();
 
 const args = process.argv.slice(2);
@@ -82,7 +83,7 @@ fs.mkdirSync(outDir, { recursive: true });
 
 for (const layout of ['streamdeck15', 'streamdeck-xl']) {
   const config = buildCompanionConfig({
-    layout, host, port, effects, midiMappings, fixtures, scenes, goboCatalog,
+    layout, host, port, effects, midiMappings, fixtures, scenes, goboCatalog, moverPresets,
   });
   const file = path.join(outDir, `dmx-controller-${layout}.companionconfig`);
   fs.writeFileSync(file, JSON.stringify(config, null, 2));

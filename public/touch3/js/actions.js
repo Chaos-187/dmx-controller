@@ -130,8 +130,13 @@ Actions.stopAllEffects = function () {
 };
 
 /* ── Movers (server computes the channel values) ── */
-Actions.applyMoverPreset = function (presetId, fixtureIds) {
-  return post('/api/touch/mover-preset', { presetId, fixtureIds });
+Actions.applyMoverPreset = async function (presetId, fixtureIds) {
+  const response = await post('/api/touch/mover-preset', { presetId, fixtureIds });
+  if (!response?.ok) {
+    const data = await response?.json().catch(() => null);
+    UI.showToast(data?.error || 'Could not recall mover preset');
+  }
+  return response;
 };
 
 Actions.sendMoverPosition = function (fixtureIds, opts = {}) {
@@ -344,9 +349,9 @@ Actions.executeTouchAction = function (action, on) {
       Actions.runQuickAction(data.action, on);
       break;
     case 'mover_preset':
-      if (on && data.preset_index !== undefined) {
-        const preset = (S.moverPresets || [])[data.preset_index];
-        if (preset) Actions.applyMoverPreset(preset.id, getMoverFixtures().map((f) => f.id));
+      if (on) {
+        const id = data.preset_id ?? S.moverPresets[data.preset_index]?.id;
+        if (id) Actions.applyMoverPreset(id, getMoverFixtures().map((f) => f.id));
       }
       break;
     case 'effect':

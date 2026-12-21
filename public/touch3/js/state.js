@@ -10,6 +10,7 @@ const S = {
   effects: [],
   touchActions: [],
   moverPresets: [],
+  moverLooks: {}, // fixture ID → active look ID
   goboCatalog: [],
   selectedGoboSetId: null,
   selectedGoboTypeId: null,
